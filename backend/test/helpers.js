@@ -5,15 +5,31 @@ export const silentLogger = createLogger('test', 'silent');
 
 /** Stand-in for whatsapp-web.js Client: records calls, lets tests fire events. */
 export class FakeClient extends EventEmitter {
-  constructor() {
+  constructor({ initError = null, waState = 'CONNECTED', hangDestroy = false } = {}) {
     super();
     this.sent = [];
     this.initialized = false;
     this.destroyed = false;
+    this.loggedOut = false;
     this.failFor = new Set();
+    this.initError = initError;
+    this.waState = waState;
+    this.hangDestroy = hangDestroy;
+    this.info = { pushname: 'Test User', wid: { user: '447700900000' }, platform: 'android' };
   }
-  async initialize() { this.initialized = true; }
-  async destroy() { this.destroyed = true; }
+  async initialize() {
+    if (this.initError) throw this.initError;
+    this.initialized = true;
+  }
+  async destroy() {
+    if (this.hangDestroy) return new Promise(() => {});
+    this.destroyed = true;
+  }
+  async logout() { this.loggedOut = true; }
+  async getState() {
+    if (this.waState instanceof Error) throw this.waState;
+    return this.waState;
+  }
   async getChats() {
     return [
       { isGroup: true, name: 'Group A', id: { _serialized: 'a@g.us' } },

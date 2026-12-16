@@ -8,14 +8,15 @@ A Node.js bot that sends scheduled messages to WhatsApp group chats through What
 
 ## Features
 
-- QR code login with a persistent session (scan once)
+- QR code login with a persistent session (scan once), in the terminal or over the API as an image
+- Automatic reconnection with backoff, periodic health checks and connection status reporting
 - Scheduled messages to one or more groups (cron syntax, optional timezone)
 - Prints every group's name and ID on startup
 - Local HTTP API (`/api/health`, `/api/status`), bound to `127.0.0.1` by default
 - SQLite database: schedules, groups, templates, settings and message history survive restarts
 - Every send (sent, failed or skipped) is recorded in message history
 - Configuration through `.env`: no JavaScript editing required
-- Graceful shutdown; automatic restart under PM2 if WhatsApp stalls
+- Graceful shutdown
 
 ## Requirements
 
@@ -44,6 +45,25 @@ npm start
 3. The bot then lists every group with its ID, for example `My Group  →  120363XXXXXXXX@g.us`.
 
 The session is stored in `.wwebjs_auth/`, so later restarts skip the QR step.
+
+On a headless server, you can fetch the QR code as an image from `GET /api/whatsapp/qr` instead of reading it from the terminal (see [API](#api)).
+
+## Connection management
+
+The bot looks after the WhatsApp connection by itself:
+
+| Situation | What happens |
+|---|---|
+| WhatsApp Web unreachable at startup, or the browser crashes | Retries with exponential backoff (5s, 10s, 20s… up to 5 min, with jitter) |
+| Connection drops while running | Reconnects automatically with the same backoff |
+| Authenticated but never becomes ready (4 min) | Restarts the client and keeps the session |
+| WhatsApp stops responding (3 failed health checks, one per minute) | Restarts the client |
+| Device unlinked from the phone | Clears the saved session and shows a new QR code |
+| Saved session can't be restored (`auth_failure`) | Clears it and shows a new QR code |
+
+The reconnect counter resets after every successful connection. By default the bot keeps retrying forever. If you run it under PM2 and would rather start a fresh process after repeated failures, set `WA_MAX_RECONNECT_ATTEMPTS`.
+
+Messages that come due while the bot is disconnected are recorded as `skipped`. Retrying them is part of Milestone 10.
 
 ## Configuring schedules
 
@@ -112,7 +132,11 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `SEND_DELAY_MS` | `1500` | Minimum pause between sends |
 | `DATABASE_PATH` | `data/bot.db` | SQLite database file |
 | `WA_AUTH_PATH` | `.wwebjs_auth` | Where the WhatsApp session is stored |
-| `WA_READY_TIMEOUT_MS` | `240000` | Restart if authenticated but never ready (`0` disables) |
+| `WA_READY_TIMEOUT_MS` | `240000` | Reconnect if authenticated but never ready (`0` disables) |
+| `WA_RECONNECT_BASE_MS` / `WA_RECONNECT_MAX_MS` | `5000` / `300000` | Reconnect backoff range |
+| `WA_MAX_RECONNECT_ATTEMPTS` | `0` | Exit after this many failed attempts in a row (`0` = never give up) |
+| `WA_HEALTH_CHECK_INTERVAL_MS` | `60000` | Connection health check interval (`0` disables) |
+| `WA_TERMINAL_QR` | `true` | Print the QR code in the terminal |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent` |
 
 ## API
@@ -121,6 +145,12 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 |---|---|---|
 | `GET /api/health` | none | `{ ok, uptimeSeconds }` |
 | `GET /api/status` | token, if set | WhatsApp connection state, schedules, message counts (today and all time) and number of known groups |
+| `GET /api/whatsapp/status` | token, if set | Connection state, linked account, last error, last disconnect, reconnect countdown, health check result and the 20 most recent connection events |
+| `GET /api/whatsapp/qr` | token, if set | `{ qr, dataUrl, generatedAt }` (`dataUrl` is a PNG you can open in a browser), or `409` if no scan is needed |
+| `POST /api/whatsapp/restart` | token, if set | Restarts the connection and keeps the session |
+| `POST /api/whatsapp/logout` | token, if set | Body `{"confirm": true}`. Unlinks the device and shows a new QR code |
+
+Connection states: `starting`, `qr_required`, `authenticated`, `ready`, `disconnected`, `reconnecting`, `logged_out`, `auth_failure`, `stopped`.
 
 ```bash
 curl -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:3000/api/status
@@ -185,7 +215,9 @@ The tests use a fake WhatsApp client and in-memory databases, so they need neith
 
 ## Troubleshooting
 
-**Stuck after "Authenticated":** the bot restarts itself after `WA_READY_TIMEOUT_MS`. If that keeps happening, stop the bot, delete `.wwebjs_auth/`, start it again and re-scan the QR code.
+**Stuck after "Authenticated":** the bot reconnects by itself after `WA_READY_TIMEOUT_MS`. If that keeps happening, use `POST /api/whatsapp/logout` with `{"confirm": true}`, or stop the bot and delete `.wwebjs_auth/`. Then scan the QR code again.
+
+**"Cannot reach WhatsApp Web":** the server has no internet access to `web.whatsapp.com`. The bot keeps retrying and reconnects on its own once the connection is back. `GET /api/whatsapp/status` shows when the next attempt is due.
 
 **"Invalid configuration" or "Invalid schedules" at startup:** the message lists each problem. Fix the listed values in `.env` or `config/schedules.json`.
 

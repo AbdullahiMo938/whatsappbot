@@ -6,8 +6,8 @@ Each milestone must be implemented, tested and documented before the next one st
 |---|---|---|
 | 1 | Project Restructuring | ✅ Done (pending QR verification on a real device) |
 | 2 | Database Integration (SQLite) | ✅ Done (pending check on a real device) |
-| 3 | WhatsApp Connection Management | ⏳ Next |
-| 4 | Group Management | — |
+| 3 | WhatsApp Connection Management | ✅ Done (pending check on a real device) |
+| 4 | Group Management | ⏳ Next |
 | 5 | Scheduling Engine | — |
 | 6 | Message Management | — |
 | 7 | Dashboard Interface | — |
@@ -98,3 +98,61 @@ Each milestone must be implemented, tested and documented before the next one st
   - the status API includes message counts
 - Boot smoke test run twice against the same database file: migration and import on the first start, nothing re-imported on the second.
 - **Still to check by hand:** after connecting, confirm `data/bot.db` holds your groups (`/api/status` shows `groupsKnown`), and that a scheduled send appears in `messages.today.sent`.
+
+---
+
+## Milestone 3: WhatsApp Connection Management ✅
+
+**What changed**
+
+- `WhatsAppService` is now a supervised connection manager.
+  - Every failure path ends in a scheduled reconnect instead of a crash or a dead process: start failure, browser crash, disconnect, ready timeout and failed health checks.
+  - Reconnects use exponential backoff with jitter (`WA_RECONNECT_BASE_MS` → `WA_RECONNECT_MAX_MS`) and an optional give-up limit (`WA_MAX_RECONNECT_ATTEMPTS`). The counter resets once connected.
+  - Lifecycle operations run one at a time, so a restart can never overlap a reconnect. Events from a replaced client are ignored.
+  - A browser that won't close is force-killed after 15s, so a hung Chromium never blocks recovery.
+- **Health monitoring:** while connected, the WhatsApp Web socket state is checked every `WA_HEALTH_CHECK_INTERVAL_MS`. Three failures in a row trigger a reconnect.
+- **Sessions:**
+  - If the device is unlinked from the phone (`LOGOUT`), the saved session is cleared and a new QR code is shown automatically.
+  - On `auth_failure`, the unusable session is discarded and a new QR code is shown.
+  - A manual restart keeps the session.
+- **QR over the API:** `GET /api/whatsapp/qr` returns a PNG data URL, which matters for headless servers. Terminal output is still on by default (`WA_TERMINAL_QR`).
+- **Status reporting:** `GET /api/whatsapp/status` returns:
+  - the connection state
+  - the linked account (name, number, platform)
+  - a friendly last error
+  - the last disconnect reason and time
+  - the reconnect attempt count and next attempt time
+  - the last health check result
+  - the 20 most recent connection events
+- **Controls:** `POST /api/whatsapp/restart` and `POST /api/whatsapp/logout` (which needs `{"confirm": true}`).
+- **Friendly errors:** network, browser and session-lock errors are translated into plain-English messages. Raw errors only go to the server logs.
+
+**Behaviour changes**
+
+- The ready timeout now reconnects in-process instead of calling `process.exit(1)`. A failed start (e.g. no internet) retries instead of exiting. To get the old exit-and-let-PM2-restart behaviour after repeated failures, set `WA_MAX_RECONNECT_ATTEMPTS`.
+
+**Verification**
+
+- `npm test` (48 tests), including:
+  - the full login lifecycle, and QR data URL generation
+  - retry after a failed start, with a friendly error
+  - reconnect after a disconnect, ignoring the stale client
+  - backoff timing and the give-up limit
+  - phone logout and `auth_failure` both clear the session and lead to a new QR code
+  - ready timeout reconnects and is cancelled by READY
+  - health checks tolerate a single failure and reconnect after repeated ones
+  - manual restart keeps the session; manual logout clears it
+  - a hung browser is force-closed
+  - stop cancels pending reconnects
+  - API endpoints, including the logout confirmation and token checks
+- Live smoke test with WhatsApp Web unreachable:
+  - the bot retried at about 2s, 3s and 7s instead of exiting
+  - `/api/whatsapp/status` showed *"Cannot reach WhatsApp Web. Check the internet connection."* and the next attempt time
+  - restart via the API reset the backoff
+  - logout without confirmation was refused
+  - SIGTERM shut down cleanly with no Chromium processes left behind
+- **Still to check by hand:**
+  1. Start with your existing session and confirm it reconnects without a QR scan.
+  2. Unlink the device from your phone and confirm a new QR code appears.
+  3. Open `dataUrl` from `/api/whatsapp/qr` in a browser and scan it.
+  4. Turn Wi-Fi off and on and confirm the bot reconnects by itself.

@@ -69,10 +69,11 @@ async function main() {
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-  whatsapp.start().catch((err) => {
-    log.error('❌ WhatsApp failed to start:', err?.message || err);
-    process.exit(1); // PM2 restarts the process
+  whatsapp.on('state', ({ state, detail }) => {
+    log.debug(`Connection state → ${state}${detail ? ` (${detail})` : ''}`);
   });
+  // start() never rejects for connection problems: they trigger automatic reconnects.
+  whatsapp.start().catch((err) => log.error('Unexpected WhatsApp start error:', err?.message || err));
 }
 
 main();

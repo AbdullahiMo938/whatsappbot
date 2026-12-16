@@ -32,6 +32,17 @@ export function buildConfig(env = process.env) {
   const readyTimeoutMs = Number(env.WA_READY_TIMEOUT_MS ?? 240000);
   if (!Number.isFinite(readyTimeoutMs) || readyTimeoutMs < 0) errors.push('WA_READY_TIMEOUT_MS must be a non-negative number');
 
+  const num = (name, fallback, min = 0) => {
+    const v = Number(env[name] ?? fallback);
+    if (!Number.isFinite(v) || v < min) errors.push(`${name} must be a number ≥ ${min} (got "${env[name]}")`);
+    return v;
+  };
+  const reconnectBaseMs = num('WA_RECONNECT_BASE_MS', 5000, 100);
+  const reconnectMaxMs = num('WA_RECONNECT_MAX_MS', 300000, 100);
+  const maxReconnectAttempts = num('WA_MAX_RECONNECT_ATTEMPTS', 0);
+  const healthCheckIntervalMs = num('WA_HEALTH_CHECK_INTERVAL_MS', 60000);
+  if (reconnectMaxMs < reconnectBaseMs) errors.push('WA_RECONNECT_MAX_MS must be ≥ WA_RECONNECT_BASE_MS');
+
   const sendDelayMs = Number(env.SEND_DELAY_MS ?? 1500);
   if (!Number.isFinite(sendDelayMs) || sendDelayMs < 0) errors.push('SEND_DELAY_MS must be a non-negative number');
 
@@ -69,6 +80,11 @@ export function buildConfig(env = process.env) {
         'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html',
       headless: bool(env.WA_HEADLESS, true),
       readyTimeoutMs,
+      reconnectBaseMs,
+      reconnectMaxMs,
+      maxReconnectAttempts,
+      healthCheckIntervalMs,
+      terminalQr: bool(env.WA_TERMINAL_QR, true),
       executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
     }),
     database: Object.freeze({
