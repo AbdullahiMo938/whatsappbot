@@ -119,6 +119,7 @@ export class WhatsAppService extends EventEmitter {
       puppeteer: {
         headless: cfg.headless,
         executablePath: cfg.executablePath,
+        ...(cfg.protocolTimeoutMs && { protocolTimeout: cfg.protocolTimeoutMs }),
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
       },
     });

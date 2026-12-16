@@ -41,6 +41,9 @@ export function buildConfig(env = process.env) {
   const reconnectMaxMs = num('WA_RECONNECT_MAX_MS', 300000, 100);
   const maxReconnectAttempts = num('WA_MAX_RECONNECT_ATTEMPTS', 0);
   const healthCheckIntervalMs = num('WA_HEALTH_CHECK_INTERVAL_MS', 60000);
+  const healthCheckTimeoutMs = num('WA_HEALTH_CHECK_TIMEOUT_MS', 20000, 1000);
+  // How long the browser may take to answer one call. Raise on slow machines.
+  const protocolTimeoutMs = num('WA_PROTOCOL_TIMEOUT_MS', 180000, 1000);
   if (reconnectMaxMs < reconnectBaseMs) errors.push('WA_RECONNECT_MAX_MS must be ≥ WA_RECONNECT_BASE_MS');
 
   const sendDelayMs = Number(env.SEND_DELAY_MS ?? 1500);
@@ -84,6 +87,8 @@ export function buildConfig(env = process.env) {
       reconnectMaxMs,
       maxReconnectAttempts,
       healthCheckIntervalMs,
+      healthCheckTimeoutMs,
+      protocolTimeoutMs,
       terminalQr: bool(env.WA_TERMINAL_QR, true),
       executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
     }),
