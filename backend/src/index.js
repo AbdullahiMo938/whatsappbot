@@ -6,6 +6,7 @@ import { SchedulerService } from './services/scheduler.service.js';
 import { importLegacySchedules } from './services/legacyImport.service.js';
 import { createStore } from './db/store.js';
 import { GroupsService } from './services/groups.service.js';
+import { SchedulesService } from './services/schedules.service.js';
 import { createApp } from './app.js';
 
 async function main() {
@@ -24,7 +25,7 @@ async function main() {
   try {
     store = createStore(config.database.path, { logger: log.child('db') });
     log.info(`🗄️  Database: ${config.database.path}`);
-    importLegacySchedules(store, config.scheduler.schedulesFile, log.child('db'));
+    importLegacySchedules(store, config.scheduler.schedulesFile, log.child('db'), { tz: config.timezone });
   } catch (err) {
     log.error(`❌ Could not open the database: ${err.message}`);
     process.exit(1);
@@ -36,7 +37,12 @@ async function main() {
     logger: log.child('scheduler'),
     timezone: config.timezone,
     sendDelayMs: config.scheduler.sendDelayMs,
+    graceMs: config.scheduler.graceMs,
     history: store.history,
+    hooks: {
+      onRun: (id, at) => store.schedules.markRun(id, at),
+      onFinished: (id) => store.schedules.markCompleted(id),
+    },
   });
   scheduler.load(store.schedules.list());
 
@@ -48,7 +54,16 @@ async function main() {
   });
   groups.start();
 
-  const app = createApp({ config, whatsapp, scheduler, store, groups, logger: log.child('http') });
+  const schedules = new SchedulesService({
+    store,
+    scheduler,
+    groups,
+    logger: log.child('schedules'),
+    timezone: config.timezone,
+    minIntervalMs: config.scheduler.minIntervalMs,
+  });
+
+  const app = createApp({ config, whatsapp, scheduler, store, groups, schedules, logger: log.child('http') });
   const server = app.listen(config.server.port, config.server.host, () => {
     const { port } = server.address();
     log.info(`🌐 API listening on http://${config.server.host}:${port}/api`);

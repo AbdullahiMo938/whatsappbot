@@ -78,4 +78,16 @@ export const migrations = [
       ALTER TABLE groups ADD COLUMN can_send          INTEGER NOT NULL DEFAULT 1;
     `,
   },
+  {
+    version: 3,
+    name: 'flexible recurrence, active window and run tracking',
+    up: `
+      ALTER TABLE schedules ADD COLUMN recurrence   TEXT;   -- JSON, see scheduling/recurrence.js
+      ALTER TABLE schedules ADD COLUMN starts_at    TEXT;   -- wall time in the schedule timezone
+      ALTER TABLE schedules ADD COLUMN ends_at      TEXT;
+      ALTER TABLE schedules ADD COLUMN last_run_at  TEXT;   -- UTC ISO
+      ALTER TABLE schedules ADD COLUMN completed_at TEXT;   -- set when a schedule has finished for good
+      UPDATE schedules SET recurrence = json_object('type', 'cron', 'cron', cron) WHERE recurrence IS NULL;
+    `,
+  },
 ];

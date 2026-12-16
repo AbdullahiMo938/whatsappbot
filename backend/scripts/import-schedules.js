@@ -11,7 +11,7 @@ const config = loadConfig();
 const log = createLogger('import', config.logLevel);
 try {
   const store = createStore(config.database.path, { logger: log });
-  const { imported, updated } = importLegacySchedules(store, config.scheduler.schedulesFile, log, { force: true });
+  const { imported, updated } = importLegacySchedules(store, config.scheduler.schedulesFile, log, { force: true, tz: config.timezone });
   store.close();
   log.info(`Done: ${imported} added, ${updated} updated. Restart the bot to apply the changes.`);
 } catch (err) {

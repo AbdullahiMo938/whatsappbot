@@ -10,7 +10,9 @@ A Node.js bot that sends scheduled messages to WhatsApp group chats through What
 
 - QR code login with a persistent session (scan once), in the terminal or over the API as an image
 - Automatic reconnection with backoff, periodic health checks and connection status reporting
-- Scheduled messages to one or more groups (cron syntax, optional timezone)
+- Scheduled messages to one or more groups: one-time, daily, weekly, monthly (including "last day") or custom cron, with optional start/end dates and timezone
+- Create, edit, pause, resume, duplicate, delete and "send now" through the API
+- Missed runs are caught up after a restart (within a grace window), and the same run is never sent twice
 - Group management: automatic group list, search, favourites and multi-select lookups (and every group's name and ID is still printed on startup)
 - Local HTTP API (`/api/health`, `/api/status`), bound to `127.0.0.1` by default
 - SQLite database: schedules, groups, templates, settings and message history survive restarts
@@ -65,47 +67,50 @@ The reconnect counter resets after every successful connection. By default the b
 
 Messages that come due while the bot is disconnected are recorded as `skipped`. Retrying them is part of Milestone 10.
 
-## Configuring schedules
+## Schedules
 
-Schedules are stored in the SQLite database (`data/bot.db`). Until the dashboard and schedule APIs arrive (Milestones 5 and 8), you manage them through [`config/schedules.json`](config/schedules.json):
-
-1. Edit `config/schedules.json`.
-2. Run `npm run schedules:import`.
-3. Restart the bot.
-
-On the very first start, the bot imports this file automatically, so existing setups keep their schedules. After that the database is the source of truth: the file is only read again when you run the import command. Imports add new schedules and update ones with the same `id`. Schedules that exist only in the database are not touched.
-
-```json
-{
-  "schedules": [
-    {
-      "id": "weekly-reminder",
-      "name": "Monday reminder",
-      "cron": "0 9 * * 1",
-      "timezone": "Europe/London",
-      "groupIds": ["120363XXXXXXXX@g.us"],
-      "messages": ["📢 Weekly reminder", "Have a great week!"],
-      "enabled": true
-    }
-  ]
-}
-```
+Schedules are stored in the database and managed through the API (and later the dashboard). Each schedule has:
 
 | Field | Meaning |
 |---|---|
-| `id` | Unique identifier |
-| `name` | Friendly label (optional) |
-| `cron` | `minute hour day month weekday` |
+| `name` | Friendly label (defaults to a description like "Every day at 09:00") |
+| `recurrence` | When it runs; see below |
+| `groupIds` | 1–50 group IDs (`…@g.us`). Every message goes to each group |
+| `messages` | 1–10 messages, sent in order with a `SEND_DELAY_MS` pause between them |
 | `timezone` | Optional; overrides the global `TIMEZONE` for this schedule |
-| `groupIds` | One or more group IDs; every message is sent to each group |
-| `messages` | Sent in order, with a `SEND_DELAY_MS` pause between messages |
-| `enabled` | Set `false` to keep a schedule without running it |
+| `startsAt` / `endsAt` | Optional active window, e.g. `2027-01-01` or `2027-01-01T08:00`. A date-only end includes that whole day |
+| `enabled` | `false` to create it paused |
 
-Cron examples: `0 9 * * 1` runs Mondays at 09:00, `35 10 * * *` runs daily at 10:35, `0 18 1 * *` runs on the 1st of each month at 18:00.
+### Recurrence types
 
-Schedules use the server's local time unless `TIMEZONE` (or the schedule's own `timezone`) is set. Invalid schedules are rejected with a list of every problem found.
+| Type | Example | Notes |
+|---|---|---|
+| One-time | `{"type": "once", "at": "2026-12-24T18:00"}` | Must be in the future. Marked *completed* after it runs |
+| Daily | `{"type": "daily", "time": "09:00"}` | |
+| Weekly | `{"type": "weekly", "time": "09:00", "days": ["mon", "thu"]}` | Days: `sun mon tue wed thu fri sat` |
+| Monthly | `{"type": "monthly", "time": "09:00", "day": 15}` | `"day": "last"` runs on the last day of every month. Days 29–31 are skipped in months that don't have them |
+| Custom | `{"type": "cron", "cron": "0 9 * * 1-5"}` | Standard 5-part cron (`minute hour day month weekday`) |
 
-If WhatsApp isn't connected when a schedule fires, that run is skipped and recorded as `skipped` in message history. Retry queues arrive in Milestone 10.
+Times are local to the schedule's timezone, and daylight-saving changes are handled automatically.
+
+### Protections
+
+- **Frequency limit:** a schedule may run at most once every `SCHEDULE_MIN_INTERVAL_MINUTES` (default 5), to protect your number from being flagged for spam. Use **send now** to test instead of a fast cron.
+- **Never twice:** the same scheduled run is never sent twice, and runs of one schedule never overlap.
+- **Duplicates start paused,** so copying a schedule never sends double messages by surprise.
+- **Group warnings:** creating or editing a schedule warns (without blocking) about groups you're not in, or where only admins can post.
+
+### When the bot was off, or the computer asleep
+
+- **Missed runs:** if a run was missed and the bot comes back within `MISSED_RUN_GRACE_MINUTES` (default 15), it is sent late. Otherwise it's recorded in message history as `skipped`, with the reason.
+- **One-time schedules** that were missed entirely are recorded and marked completed.
+- **WhatsApp disconnected** at run time: the messages are recorded as `skipped`. Retrying them is part of Milestone 10.
+
+### Importing from `config/schedules.json`
+
+On the very first start, schedules in `config/schedules.json` are imported automatically. After that, `npm run schedules:import` re-syncs the file: it adds new schedules and updates ones with the same `id`. Restart the bot afterwards.
+
+The file accepts the same fields as the API plus an `id`, and still accepts the old top-level `"cron"` string. Simple crons are shown as their friendly equivalent, e.g. `35 10 * * *` → "Every day at 10:35".
 
 ## Database
 
@@ -149,6 +154,8 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `API_TOKEN` | empty | Bearer token for `/api/*` (except `/api/health`) |
 | `TIMEZONE` | server time | IANA timezone for schedules |
 | `SEND_DELAY_MS` | `1500` | Minimum pause between sends |
+| `SCHEDULE_MIN_INTERVAL_MINUTES` | `5` | Smallest allowed gap between runs of one schedule |
+| `MISSED_RUN_GRACE_MINUTES` | `15` | How late a missed run may still be sent |
 | `DATABASE_PATH` | `data/bot.db` | SQLite database file |
 | `WA_AUTH_PATH` | `.wwebjs_auth` | Where the WhatsApp session is stored |
 | `WA_READY_TIMEOUT_MS` | `240000` | Reconnect if authenticated but never ready (`0` disables) |
@@ -176,6 +183,28 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `PUT /api/groups/:id/favourite` | token, if set | Body `{"favourite": true}` or `false` |
 | `PUT /api/groups/favourites` | token, if set | Body `{"ids": [...], "favourite": true}`. Bulk favourite or unfavourite |
 | `POST /api/groups/resolve` | token, if set | Body `{"ids": [...]}`. Checks a multi-selection: returns the matching groups plus `unknown`, `inactive` and `cannotSend` lists |
+
+| `GET /api/schedules` | token, if set | `?status=active\|paused\|completed`, `&search=` (name or message text). Each schedule includes `description`, `status`, `nextRunAt`, `lastRunAt` and group names |
+| `GET /api/schedules/upcoming` | token, if set | `?days=7&limit=100`. Upcoming runs across all active schedules |
+| `POST /api/schedules/preview` | token, if set | Body: `recurrence` (+ optional `timezone`, `startsAt`, `endsAt`, `count`). Returns the description and next run times without saving |
+| `POST /api/schedules` | token, if set | Create. Returns `201 { schedule, warnings }` |
+| `GET /api/schedules/:id` | token, if set | One schedule |
+| `PATCH /api/schedules/:id` | token, if set | Edit. Only the fields you send change |
+| `DELETE /api/schedules/:id` | token, if set | Delete. Message history is kept |
+| `POST /api/schedules/:id/pause` | token, if set | Pause |
+| `POST /api/schedules/:id/resume` | token, if set | Resume. Refused if there are no future runs left |
+| `POST /api/schedules/:id/duplicate` | token, if set | Copy (paused). Optional body `{"name": "…"}` |
+| `POST /api/schedules/:id/run` | token, if set | Send now, without changing its timing |
+
+Invalid input returns `400 { error, details: [...] }`, listing every problem in plain English.
+
+Example: create a weekly schedule:
+
+```bash
+curl -X POST http://127.0.0.1:3000/api/schedules \
+  -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"Football reminder","recurrence":{"type":"weekly","time":"18:00","days":["fri"]},"groupIds":["120363XXXXXXXX@g.us"],"messages":["⚽ Football tomorrow at 10!"]}'
+```
 
 Connection states: `starting`, `qr_required`, `authenticated`, `ready`, `disconnected`, `reconnecting`, `logged_out`, `auth_failure`, `stopped`.
 
@@ -213,18 +242,23 @@ whatsappbot/
 │   │   │   ├── migrations.js     # versioned schema
 │   │   │   ├── store.js          # bundles the repositories
 │   │   │   └── repositories/     # schedules, groups, templates, settings, history
+│   │   ├── scheduling/
+│   │   │   ├── recurrence.js     # recurrence types → run times, descriptions
+│   │   │   ├── time.js           # timezone helpers
+│   │   │   └── validate.js       # schedule input validation
 │   │   ├── services/
 │   │   │   ├── whatsapp.service.js       # all whatsapp-web.js code
-│   │   │   ├── scheduler.service.js      # cron jobs + sending + history
+│   │   │   ├── scheduler.service.js      # timers, catch-up, sending, history
+│   │   │   ├── schedules.service.js      # create/edit/pause/resume/duplicate/delete
 │   │   │   ├── groups.service.js         # group sync, search, favourites
 │   │   │   └── legacyImport.service.js   # schedules.json → database
-│   │   ├── routes/               # /api/health, status, whatsapp, groups
+│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules
 │   │   ├── middleware/           # auth, friendly error handling
 │   │   └── utils/logger.js
 │   ├── scripts/import-schedules.js   # npm run schedules:import
 │   └── test/                     # node:test unit, database + API tests
 ├── frontend/                     # React dashboard (Milestone 7)
-├── config/schedules.json         # schedule import file
+├── config/schedules.json         # schedule import file (first start / schedules:import)
 ├── data/bot.db                   # SQLite database (created on first run, git-ignored)
 ├── docs/MILESTONES.md            # roadmap and progress
 ├── 7pmbot.js                     # legacy entry point → backend/src/index.js

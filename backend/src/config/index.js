@@ -42,6 +42,8 @@ export function buildConfig(env = process.env) {
   const maxReconnectAttempts = num('WA_MAX_RECONNECT_ATTEMPTS', 0);
   const healthCheckIntervalMs = num('WA_HEALTH_CHECK_INTERVAL_MS', 60000);
   const groupRefreshMinutes = num('GROUP_REFRESH_INTERVAL_MINUTES', 30);
+  const minIntervalMinutes = num('SCHEDULE_MIN_INTERVAL_MINUTES', 5);
+  const missedGraceMinutes = num('MISSED_RUN_GRACE_MINUTES', 15);
   if (reconnectMaxMs < reconnectBaseMs) errors.push('WA_RECONNECT_MAX_MS must be ≥ WA_RECONNECT_BASE_MS');
 
   const sendDelayMs = Number(env.SEND_DELAY_MS ?? 1500);
@@ -95,6 +97,8 @@ export function buildConfig(env = process.env) {
     scheduler: Object.freeze({
       schedulesFile: resolvePath(env.SCHEDULES_FILE || 'config/schedules.json'),
       sendDelayMs,
+      minIntervalMs: minIntervalMinutes * 60000,
+      graceMs: missedGraceMinutes * 60000,
     }),
   });
 }

@@ -8,8 +8,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | 2 | Database Integration (SQLite) | ✅ Done (pending check on a real device) |
 | 3 | WhatsApp Connection Management | ✅ Done (pending check on a real device) |
 | 4 | Group Management | ✅ Done (pending check on a real device) |
-| 5 | Scheduling Engine | ⏳ Next |
-| 6 | Message Management | — |
+| 5 | Scheduling Engine | ✅ Done (pending check on a real device) |
+| 6 | Message Management | ⏳ Next |
 | 7 | Dashboard Interface | — |
 | 8 | Scheduling Interface | — |
 | 9 | Calendar & Message History | — |
@@ -198,3 +198,55 @@ Each milestone must be implemented, tested and documented before the next one st
   1. After connecting, `GET /api/groups` lists your groups with participant counts.
   2. Search for one of your groups by part of its name.
   3. Leave or join a test group and confirm the list updates within a few seconds.
+
+---
+
+## Milestone 5: Scheduling Engine ✅
+
+**What changed**
+
+- **Recurrence types** (`backend/src/scheduling/recurrence.js`): once, daily, weekly (several days), monthly (day 1–31 or `last`) and custom cron. Optional start/end dates and a per-schedule timezone are supported, and daylight saving is handled.
+- **New engine.** `SchedulerService` now keeps one timer per schedule, armed for its next run. The same code computes run times for previews and for firing, so the upcoming list always matches what is actually sent.
+  - **Scheduling library:** `node-cron` is replaced by `cron-parser`. node-cron can't list future run times, which the previews and calendar need, and it treats day-of-month plus weekday crons differently from standard cron (it requires both to match). The replacement adds no extra infrastructure.
+  - **Long delays:** timers are split into chunks for delays beyond Node's ~24-day limit.
+- **Reliability:**
+  - **Catch-up on startup:** a run missed while the bot was off is sent if it's within `MISSED_RUN_GRACE_MINUTES`. Otherwise it's recorded as `skipped` with the reason.
+  - **Late timers:** if the computer was asleep, a very late timer records the run as missed instead of sending it hours late.
+  - **No double sends:** each occurrence is sent at most once, and runs never overlap.
+  - **Finished schedules:** one-time schedules, and schedules past their end date, are marked `completed`.
+- **Management service** (`SchedulesService`) and endpoints under `/api/schedules`:
+  - create, edit (partial), pause, resume, delete, duplicate (starts paused) and send now
+  - list with status and search, upcoming runs, and a preview that shows next runs without saving
+- **Validation:** friendly messages with every problem listed. Limits: 1–50 groups, 1–10 messages of up to 4096 characters, one-time schedules must be in the future, end after start.
+  - **Frequency limit:** at most one run per `SCHEDULE_MIN_INTERVAL_MINUTES` (default 5). It applies to paused schedules too, so pausing and resuming can't be used to get around it.
+- **Group warnings:** non-blocking warnings for unknown, left or admins-only groups.
+- **Migration 3:** adds `recurrence`, `starts_at`, `ends_at`, `last_run_at` and `completed_at`. Existing cron schedules are converted, and simple crons read back as friendly types (`35 10 * * *` → "Every day at 10:35").
+
+**Preserved behaviour**
+
+- The original 10:35 schedule keeps running unchanged and is now shown as "Every day at 10:35". The `config/schedules.json` import (`npm run schedules:import`) still works, including the old `"cron"` field.
+
+**Behaviour note**
+
+- A custom cron that restricts *both* day-of-month and weekday (e.g. `0 9 1 * 1`) now follows standard cron: it runs on the 1st *or* on Mondays. node-cron required both to match. None of the friendly types are affected.
+
+**Verification**
+
+- `npm test` (102 tests), including:
+  - timezone and DST conversion; validation messages for every type; descriptions
+  - next and previous run calculation, including "last day of month", 31st-only months and active windows
+  - the frequency limit, including on paused schedules
+  - the engine: one-time fire and complete, send order, failure isolation, offline skip, no overlap
+  - catch-up within grace, recording outside grace, no catch-up after an edit or completed run
+  - one-time schedules missed long ago; end-date completion; the asleep-computer case
+  - timer replacement and removal; upcoming ordering
+  - the service: create, warnings, update, pause/resume, refusal to resume a finished one-time schedule, duplicate, delete, send now, list/search/preview
+  - the full API lifecycle and validation responses
+- Live test against a database from Milestone 4:
+  - migration 3 applied
+  - a one-time schedule created via the API fired on time, was recorded as skipped (WhatsApp offline here) and was marked completed
+  - a too-frequent schedule was refused, and the "last day" preview was correct
+- **Still to check by hand:**
+  1. Create a one-time schedule 2 minutes ahead for a test group and confirm the message arrives and the schedule shows `completed`.
+  2. Try `POST /api/schedules/:id/run`.
+  3. Stop the bot just before a run, start it again within 15 minutes, and confirm the message is sent late.

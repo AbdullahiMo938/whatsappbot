@@ -1,85 +1,167 @@
-// Scheduling engine. Turns schedule definitions (loaded from SQLite) into cron
-// jobs, sends their messages through the WhatsApp service and records every
-// outcome in message history.
-import fs from 'node:fs';
-import cron from 'node-cron';
+// Scheduling engine. Keeps one timer per active schedule, armed for its next
+// run time (computed by scheduling/recurrence.js, the same code that produces
+// previews, so what you see is what fires). Sends messages through the
+// WhatsApp service and records every outcome in message history.
+//
+// Reliability rules:
+//  - a run missed while the bot was off (or the computer asleep) is sent late
+//    if it is still within `graceMs`, otherwise recorded as skipped;
+//  - the same occurrence is never sent twice, and runs of one schedule never overlap;
+//  - one-time schedules, and schedules past their end date, are marked completed.
+import { nextRuns, previousRun, describe } from '../scheduling/recurrence.js';
 
+const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout limit (~24.8 days)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Validate one schedule definition; returns a list of problems (empty if OK). */
-export function validateSchedule(s, index = 0) {
-  const where = `schedule #${index + 1}${s?.name ? ` ("${s.name}")` : ''}`;
-  const errors = [];
-  if (!s || typeof s !== 'object') return [`${where} must be an object`];
-  if (!s.id || typeof s.id !== 'string') errors.push(`${where}: "id" is required`);
-  if (!s.cron || !cron.validate(s.cron)) errors.push(`${where}: "cron" is missing or invalid ("${s.cron}")`);
-  if (!Array.isArray(s.groupIds) || s.groupIds.length === 0 || s.groupIds.some((g) => typeof g !== 'string'))
-    errors.push(`${where}: "groupIds" must be a non-empty list of group IDs`);
-  if (!Array.isArray(s.messages) || s.messages.length === 0 || s.messages.some((m) => typeof m !== 'string' || !m.trim()))
-    errors.push(`${where}: "messages" must be a non-empty list of text messages`);
-  return errors;
-}
-
-export function loadSchedulesFile(file) {
-  if (!fs.existsSync(file)) return [];
-  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const list = Array.isArray(parsed) ? parsed : parsed.schedules;
-  if (!Array.isArray(list)) throw new Error(`${file} must contain a "schedules" array`);
-  const errors = list.flatMap((s, i) => validateSchedule(s, i));
-  const ids = list.map((s) => s.id);
-  const dup = ids.find((id, i) => ids.indexOf(id) !== i);
-  if (dup) errors.push(`duplicate schedule id "${dup}"`);
-  if (errors.length) throw new Error(`Invalid schedules in ${file}:\n  - ${errors.join('\n  - ')}`);
-  return list;
-}
-
 export class SchedulerService {
-  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, cronLib = cron, history = null }) {
+  /**
+   * @param {object} opts
+   * @param {object} opts.whatsapp
+   * @param {object} opts.logger
+   * @param {string} [opts.timezone]     default timezone for schedules without one
+   * @param {number} [opts.sendDelayMs]  pause between consecutive messages
+   * @param {number} [opts.graceMs]      how late a run may still be sent
+   * @param {object} [opts.history]      HistoryRepository
+   * @param {object} [opts.hooks]        { onRun(id, at), onFinished(id, reason) }
+   * @param {Function} [opts.now]        clock, injectable for tests
+   */
+  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, graceMs = 15 * 60000, history = null, hooks = {}, now = () => new Date() }) {
     this.whatsapp = whatsapp;
-    this.history = history; // optional HistoryRepository
     this.log = logger;
     this.timezone = timezone;
     this.sendDelayMs = sendDelayMs;
-    this.cron = cronLib;
-    this.jobs = new Map(); // id -> { schedule, task, lastRun }
+    this.graceMs = graceMs;
+    this.history = history;
+    this.hooks = hooks;
+    this.now = now;
+    this.jobs = new Map(); // id -> { schedule, timer, nextRunAt, lastFiredFor, lastRun }
     this.running = new Set();
   }
 
+  /** Register schedules at startup, catching up on runs missed while offline. */
   load(schedules) {
-    for (const s of schedules) this.add(s);
-    this.log.info(`⏰ ${this.jobs.size} schedule(s) active${this.timezone ? ` (timezone ${this.timezone})` : ''}`);
+    for (const s of schedules) this.upsert(s, { catchUp: true });
+    const active = [...this.jobs.values()].filter((j) => j.timer).length;
+    this.log.info(`⏰ ${active} schedule(s) active${this.timezone ? ` (timezone ${this.timezone})` : ''}`);
   }
 
+  /** @deprecated kept for compatibility: same as upsert */
   add(schedule) {
-    if (this.jobs.has(schedule.id)) throw new Error(`Schedule "${schedule.id}" already exists`);
-    if (schedule.enabled === false) {
-      this.jobs.set(schedule.id, { schedule, task: null, lastRun: null });
+    this.upsert(schedule);
+  }
+
+  /** Add or replace a schedule and (re)arm its timer. */
+  upsert(schedule, { catchUp = false } = {}) {
+    this.remove(schedule.id);
+    const job = { schedule, timer: null, nextRunAt: null, lastFiredFor: null, lastRun: null };
+    this.jobs.set(schedule.id, job);
+    if (!schedule.enabled || schedule.completedAt) return;
+    if (catchUp) this.#catchUp(job);
+    if (this.jobs.get(schedule.id) === job) this.#arm(job);
+  }
+
+  remove(id) {
+    const job = this.jobs.get(id);
+    if (job?.timer) clearTimeout(job.timer);
+    this.jobs.delete(id);
+  }
+
+  #tz(schedule) {
+    return schedule.timezone || this.timezone;
+  }
+
+  #catchUp(job) {
+    const s = job.schedule;
+    const now = this.now();
+    const prev = previousRun(s, { before: now, tz: this.timezone });
+    if (!prev) return;
+    // Only occurrences after the last run / last edit count as missed.
+    const ref = Math.max(...[s.lastRunAt, s.updatedAt, s.createdAt].filter(Boolean).map((t) => Date.parse(t)), 0);
+    if (prev.getTime() <= ref) return;
+    const lateMs = now - prev;
+    if (lateMs <= this.graceMs) {
+      this.log.warn(`⏰ "${s.name || s.id}" was due at ${prev.toISOString()} while the bot was offline; sending now`);
+      job.lastFiredFor = prev.getTime();
+      this.#fire(job, prev);
+    } else {
+      this.log.warn(`⏰ "${s.name || s.id}" missed its run at ${prev.toISOString()} while the bot was offline`);
+      this.#recordMissed(s, prev, 'Missed: the bot was not running at the scheduled time');
+      job.lastFiredFor = prev.getTime();
+      this.hooks.onRun?.(s.id, now.toISOString());
+    }
+  }
+
+  #arm(job) {
+    if (job.timer) clearTimeout(job.timer);
+    job.timer = null;
+    const s = job.schedule;
+    const [next] = nextRuns(s, { from: this.now(), tz: this.timezone, count: 1 });
+    job.nextRunAt = next || null;
+    if (!next) {
+      // Nothing left to run: one-time already sent, or end date passed.
+      if (!this.running.has(s.id)) this.#finish(job, s.recurrence.type === 'once' ? 'completed' : 'ended');
       return;
     }
-    const timezone = schedule.timezone || this.timezone;
-    const task = this.cron.schedule(schedule.cron, () => this.run(schedule.id), {
-      name: schedule.id,
-      ...(timezone && { timezone }),
-    });
-    this.jobs.set(schedule.id, { schedule, task, lastRun: null });
+    const delay = Math.max(0, next - this.now());
+    job.timer = setTimeout(() => this.#onTimer(job, next), Math.min(delay, MAX_TIMER_MS));
+    job.timer.unref?.();
   }
 
-  /** Execute a schedule immediately. Returns a per-message result list. */
-  async run(id) {
+  #onTimer(job, scheduledFor) {
+    if (this.jobs.get(job.schedule.id) !== job) return; // replaced meanwhile
+    job.timer = null;
+    const now = this.now();
+    if (now < scheduledFor - 250) return this.#arm(job); // long delay chunk, not due yet
+    if (job.lastFiredFor === scheduledFor.getTime()) return this.#arm(job); // never send twice
+    job.lastFiredFor = scheduledFor.getTime();
+    if (now - scheduledFor > this.graceMs) {
+      // Timer fired very late, e.g. the computer was asleep.
+      this.log.warn(`⏰ "${job.schedule.name || job.schedule.id}" fired ${Math.round((now - scheduledFor) / 60000)} min late; skipped`);
+      this.#recordMissed(job.schedule, scheduledFor, 'Missed: the computer was asleep or busy at the scheduled time');
+      return this.#arm(job);
+    }
+    this.#fire(job, scheduledFor);
+  }
+
+  #fire(job, scheduledFor) {
+    this.run(job.schedule.id, { scheduledFor })
+      .catch((err) => this.log.error(`Schedule "${job.schedule.id}" failed:`, err?.message || err))
+      .finally(() => {
+        if (this.jobs.get(job.schedule.id) === job) this.#arm(job);
+      });
+  }
+
+  #finish(job, reason) {
+    const s = job.schedule;
+    if (s.completedAt) return;
+    s.completedAt = this.now().toISOString();
+    s.enabled = false;
+    this.log.info(`🏁 Schedule "${s.name || s.id}" ${reason === 'completed' ? 'completed' : 'reached its end date'}`);
+    this.hooks.onFinished?.(s.id, reason);
+  }
+
+  #recordMissed(s, at, reason) {
+    for (const groupId of s.groupIds) {
+      for (const text of s.messages) this.#record({ scheduleId: s.id, groupId, body: text, status: 'skipped', error: reason });
+    }
+  }
+
+  /** Execute a schedule now. Returns a per-message result list. */
+  async run(id, { scheduledFor = null, manual = false } = {}) {
     const job = this.jobs.get(id);
-    if (!job) throw new Error(`Unknown schedule "${id}"`);
-    // Overlap guard: never send the same schedule twice concurrently.
+    if (!job) throw Object.assign(new Error(`Unknown schedule "${id}"`), { code: 'NOT_FOUND' });
     if (this.running.has(id)) {
       this.log.warn(`Schedule "${id}" is still running; skipping this trigger`);
       return [];
     }
     this.running.add(id);
     const { schedule } = job;
+    const label = schedule.name || id;
     const results = [];
-    this.log.info(`⏰ Running schedule "${schedule.name || id}"`);
+    this.log.info(`⏰ Running schedule "${label}"${manual ? ' (manual)' : ''}`);
     try {
       if (!this.whatsapp.isReady()) {
-        this.log.warn(`WhatsApp not connected; schedule "${id}" skipped`);
+        this.log.warn(`WhatsApp not connected; schedule "${label}" skipped`);
         for (const groupId of schedule.groupIds) {
           for (const text of schedule.messages) {
             this.#record({ scheduleId: id, groupId, body: text, status: 'skipped', error: 'WhatsApp not connected' });
@@ -106,11 +188,18 @@ export class SchedulerService {
         }
       }
       const sent = results.filter((r) => r.status === 'sent').length;
-      this.log.info(`✔ Schedule "${schedule.name || id}": ${sent}/${results.length} message(s) sent`);
+      this.log.info(`✔ Schedule "${label}": ${sent}/${results.length} message(s) sent`);
       return results;
     } finally {
-      job.lastRun = { at: new Date().toISOString(), results };
+      const at = this.now().toISOString();
+      job.lastRun = { at, scheduledFor: scheduledFor?.toISOString() ?? null, manual, results };
+      schedule.lastRunAt = at;
       this.running.delete(id);
+      try {
+        this.hooks.onRun?.(id, at);
+      } catch (err) {
+        this.log.error('Could not save last run time:', err?.message || err);
+      }
     }
   }
 
@@ -124,21 +213,45 @@ export class SchedulerService {
     }
   }
 
+  /** Runtime info for one schedule: next run, last run, status. */
+  info(id) {
+    const job = this.jobs.get(id);
+    if (!job) return null;
+    const s = job.schedule;
+    return {
+      status: s.completedAt ? 'completed' : s.enabled ? 'active' : 'paused',
+      nextRunAt: job.nextRunAt ? job.nextRunAt.toISOString() : null,
+      running: this.running.has(id),
+      lastRunAt: job.lastRun?.at ?? s.lastRunAt ?? null,
+    };
+  }
+
+  /** Upcoming runs across all active schedules, soonest first. */
+  upcoming({ from = this.now(), until, limit = 100 } = {}) {
+    const out = [];
+    for (const { schedule: s } of this.jobs.values()) {
+      if (!s.enabled || s.completedAt) continue;
+      const runs = nextRuns(s, { from, until, tz: this.timezone, count: limit });
+      for (const at of runs) out.push({ scheduleId: s.id, name: s.name || s.id, at: at.toISOString(), groupIds: s.groupIds, messageCount: s.messages.length });
+    }
+    return out.sort((a, b) => a.at.localeCompare(b.at)).slice(0, limit);
+  }
+
   list() {
-    return [...this.jobs.values()].map(({ schedule, lastRun }) => ({
-      id: schedule.id,
-      name: schedule.name || schedule.id,
-      cron: schedule.cron,
-      timezone: schedule.timezone || this.timezone || null,
-      enabled: schedule.enabled !== false,
-      groupCount: schedule.groupIds.length,
-      messageCount: schedule.messages.length,
-      lastRun: lastRun ? { at: lastRun.at } : null,
+    return [...this.jobs.values()].map(({ schedule: s }) => ({
+      id: s.id,
+      name: s.name || s.id,
+      description: describe(s.recurrence),
+      timezone: this.#tz(s) || null,
+      enabled: !!s.enabled,
+      groupCount: s.groupIds.length,
+      messageCount: s.messages.length,
+      ...this.info(s.id),
     }));
   }
 
   stop() {
-    for (const { task } of this.jobs.values()) task?.stop();
+    for (const { timer } of this.jobs.values()) if (timer) clearTimeout(timer);
     this.jobs.clear();
   }
 }

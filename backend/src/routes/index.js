@@ -4,6 +4,7 @@ import { healthRoutes } from './health.routes.js';
 import { statusRoutes } from './status.routes.js';
 import { whatsappRoutes } from './whatsapp.routes.js';
 import { groupsRoutes } from './groups.routes.js';
+import { schedulesRoutes } from './schedules.routes.js';
 
 export function apiRoutes(deps) {
   const router = Router();
@@ -12,5 +13,6 @@ export function apiRoutes(deps) {
   router.use('/status', statusRoutes(deps));
   router.use('/whatsapp', whatsappRoutes(deps));
   if (deps.groups) router.use('/groups', groupsRoutes(deps));
+  if (deps.schedules) router.use('/schedules', schedulesRoutes(deps));
   return router;
 }

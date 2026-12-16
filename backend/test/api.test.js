@@ -18,8 +18,8 @@ before(async () => {
   whatsapp.restart = async () => { whatsapp.calls.push('restart'); };
   whatsapp.logout = async () => { whatsapp.calls.push('logout'); };
   globalThis.__wa = whatsapp;
-  const scheduler = new SchedulerService({ whatsapp, logger: silentLogger, cronLib: { schedule: () => ({ stop() {} }) } });
-  scheduler.load([{ id: 's1', cron: '* * * * *', groupIds: ['g@g.us'], messages: ['m'] }]);
+  const scheduler = new SchedulerService({ whatsapp, logger: silentLogger });
+  scheduler.load([{ id: 's1', recurrence: { type: 'daily', time: '09:00' }, enabled: true, groupIds: ['g@g.us'], messages: ['m'] }]);
   const store = createStore(':memory:');
   store.history.record({ groupId: 'g@g.us', body: 'm', status: 'sent' });
   const app = createApp({ config, whatsapp, scheduler, store, logger: silentLogger });
@@ -28,7 +28,7 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}/api`;
 });
 
-after(() => server.close());
+after(() => { server.close(); });
 
 test('health is public', async () => {
   const res = await fetch(`${base}/health`);

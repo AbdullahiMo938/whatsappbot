@@ -12,6 +12,9 @@ export function errorHandler(logger) {
     if (err?.type === 'entity.parse.failed') {
       return res.status(400).json({ error: 'Request body is not valid JSON.' });
     }
+    if (err?.expose && err.status && err.status < 500) {
+      return res.status(err.status).json({ error: err.message, ...(err.details && { details: err.details }) });
+    }
     logger.error('Unhandled request error:', err);
     res.status(err?.status || 500).json({ error: 'Something went wrong. Check the server logs for details.' });
   };

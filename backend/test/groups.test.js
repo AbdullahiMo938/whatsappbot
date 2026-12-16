@@ -156,7 +156,7 @@ const api = (path, init = {}) => fetch(`${base}${path}`, { ...init, headers: { .
 before(async () => {
   ctx = setup({ minRefreshGapMs: 0 });
   const config = buildConfig({ API_TOKEN: 'secret' });
-  const scheduler = new SchedulerService({ whatsapp: ctx.wa, logger: silentLogger, cronLib: { schedule: () => ({ stop() {} }) } });
+  const scheduler = new SchedulerService({ whatsapp: ctx.wa, logger: silentLogger });
   const app = createApp({ config, whatsapp: { ...ctx.wa, getStatus: () => ({}) }, scheduler, store: ctx.store, groups: ctx.svc, logger: silentLogger });
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));

@@ -13,7 +13,6 @@ import { fakeWhatsApp, silentLogger } from './helpers.js';
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wabot-db-'));
 const sample = { id: 's1', name: 'Sample', cron: '0 9 * * 1', groupIds: ['g1@g.us', 'g2@g.us'], messages: ['a', 'b'] };
-const noCron = { schedule: () => ({ stop() {} }) };
 
 test('migrations run once and are idempotent', () => {
   const store = createStore(':memory:');
@@ -114,7 +113,7 @@ test('legacy schedules file is imported once, then ignored', () => {
   const file = path.join(PROJECT_ROOT, 'config/schedules.json');
   assert.equal(importLegacySchedules(store, file).imported, 1);
   const s = store.schedules.get('daily-1035-test');
-  assert.equal(s.cron, '35 10 * * *');
+  assert.deepEqual(s.recurrence, { type: 'daily', time: '10:35' }); // legacy cron recognised as daily
   assert.deepEqual(s.groupIds, ['120363408469506959@g.us']);
   assert.deepEqual(s.messages, ['📢 test 1', '✅ test 2']);
   assert.ok(store.settings.get(IMPORT_MARKER));
@@ -141,7 +140,7 @@ test('scheduler records every outcome in history', async () => {
   store.schedules.create(sample);
   const wa = fakeWhatsApp();
   wa.sendMessage = async (id) => { if (id === 'g2@g.us') throw new Error('nope'); };
-  const s = new SchedulerService({ whatsapp: wa, logger: silentLogger, sendDelayMs: 0, cronLib: noCron, history: store.history });
+  const s = new SchedulerService({ whatsapp: wa, logger: silentLogger, sendDelayMs: 0, history: store.history });
   s.load(store.schedules.list());
   await s.run('s1');
   assert.deepEqual(store.history.counts(), { sent: 2, failed: 2, skipped: 0 });
@@ -152,13 +151,37 @@ test('scheduler records every outcome in history', async () => {
   store.close();
 });
 
-test('per-schedule timezone overrides the global one', () => {
-  const tasks = [];
-  const cron = { schedule: (e, f, o) => { tasks.push(o); return { stop() {} }; } };
-  const s = new SchedulerService({ whatsapp: fakeWhatsApp(), logger: silentLogger, timezone: 'UTC', cronLib: cron });
-  s.load([sample, { ...sample, id: 's2', timezone: 'Asia/Tokyo' }]);
-  assert.equal(tasks[0].timezone, 'UTC');
-  assert.equal(tasks[1].timezone, 'Asia/Tokyo');
+test('stored schedules keep recurrence, window and run tracking', () => {
+  const store = createStore(':memory:');
+  store.schedules.create({ ...sample, recurrence: { type: 'monthly', time: '09:00', day: 'last' }, startsAt: '2027-01-01', endsAt: '2027-06-30' });
+  const s = store.schedules.get('s1');
+  assert.deepEqual(s.recurrence, { type: 'monthly', time: '09:00', day: 'last' });
+  assert.equal(s.startsAt, '2027-01-01');
+  assert.equal(store.db.prepare('SELECT cron FROM schedules').pluck().get(), '0 9 28-31 * *');
+  store.schedules.markRun('s1', '2027-01-31T09:00:00.000Z');
+  store.schedules.markCompleted('s1', '2027-06-30T09:00:00.000Z');
+  const done = store.schedules.get('s1');
+  assert.equal(done.lastRunAt, '2027-01-31T09:00:00.000Z');
+  assert.equal(done.enabled, false);
+  assert.ok(done.completedAt);
+  store.schedules.setEnabled('s1', true);
+  assert.equal(store.schedules.get('s1').completedAt, null);
+  store.close();
+});
+
+test('stored simple crons read back as friendly types', () => {
+  const store = createStore(':memory:');
+  store.schedules.create({ ...sample, recurrence: { type: 'cron', cron: '35 10 * * *' } });
+  assert.deepEqual(store.schedules.get('s1').recurrence, { type: 'daily', time: '10:35' });
+  store.close();
+});
+
+test('migration 3 converts existing cron schedules', () => {
+  const store = createStore(':memory:');
+  store.db.prepare("INSERT INTO schedules (id, name, cron) VALUES ('old', 'Old', '0 8 * * 1')").run();
+  store.db.prepare('UPDATE schedules SET recurrence = NULL').run();
+  assert.deepEqual(store.schedules.get('old').recurrence, { type: 'weekly', time: '08:00', days: ['mon'] });
+  store.close();
 });
 
 test('forced import adds new schedules and updates existing ones', () => {
