@@ -152,6 +152,7 @@ export class WhatsAppService extends EventEmitter {
     const groups = await this.getGroups();
     this.log.info(`👥 Total groups: ${groups.length}`);
     for (const g of groups) this.log.info(`   ${g.name}  →  ${g.id}`);
+    this.emit('groups', groups);
     return groups;
   }
 

@@ -71,6 +71,9 @@ export function buildConfig(env = process.env) {
       readyTimeoutMs,
       executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
     }),
+    database: Object.freeze({
+      path: env.DATABASE_PATH === ':memory:' ? ':memory:' : resolvePath(env.DATABASE_PATH || 'data/bot.db'),
+    }),
     scheduler: Object.freeze({
       schedulesFile: resolvePath(env.SCHEDULES_FILE || 'config/schedules.json'),
       sendDelayMs,

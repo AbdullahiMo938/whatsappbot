@@ -12,6 +12,8 @@ A Node.js bot that sends scheduled messages to WhatsApp group chats through What
 - Scheduled messages to one or more groups (cron syntax, optional timezone)
 - Prints every group's name and ID on startup
 - Local HTTP API (`/api/health`, `/api/status`), bound to `127.0.0.1` by default
+- SQLite database: schedules, groups, templates, settings and message history survive restarts
+- Every send (sent, failed or skipped) is recorded in message history
 - Configuration through `.env`: no JavaScript editing required
 - Graceful shutdown; automatic restart under PM2 if WhatsApp stalls
 
@@ -45,7 +47,13 @@ The session is stored in `.wwebjs_auth/`, so later restarts skip the QR step.
 
 ## Configuring schedules
 
-For now, schedules live in [`config/schedules.json`](config/schedules.json). Milestone 2 moves them into a database, and the dashboard will manage them after that.
+Schedules are stored in the SQLite database (`data/bot.db`). Until the dashboard and schedule APIs arrive (Milestones 5 and 8), you manage them through [`config/schedules.json`](config/schedules.json):
+
+1. Edit `config/schedules.json`.
+2. Run `npm run schedules:import`.
+3. Restart the bot.
+
+On the very first start, the bot imports this file automatically, so existing setups keep their schedules. After that the database is the source of truth: the file is only read again when you run the import command. Imports add new schedules and update ones with the same `id`. Schedules that exist only in the database are not touched.
 
 ```json
 {
@@ -54,6 +62,7 @@ For now, schedules live in [`config/schedules.json`](config/schedules.json). Mil
       "id": "weekly-reminder",
       "name": "Monday reminder",
       "cron": "0 9 * * 1",
+      "timezone": "Europe/London",
       "groupIds": ["120363XXXXXXXX@g.us"],
       "messages": ["📢 Weekly reminder", "Have a great week!"],
       "enabled": true
@@ -67,15 +76,28 @@ For now, schedules live in [`config/schedules.json`](config/schedules.json). Mil
 | `id` | Unique identifier |
 | `name` | Friendly label (optional) |
 | `cron` | `minute hour day month weekday` |
+| `timezone` | Optional; overrides the global `TIMEZONE` for this schedule |
 | `groupIds` | One or more group IDs; every message is sent to each group |
 | `messages` | Sent in order, with a `SEND_DELAY_MS` pause between messages |
 | `enabled` | Set `false` to keep a schedule without running it |
 
 Cron examples: `0 9 * * 1` runs Mondays at 09:00, `35 10 * * *` runs daily at 10:35, `0 18 1 * *` runs on the 1st of each month at 18:00.
 
-Schedules use the server's local time unless `TIMEZONE` is set (e.g. `Europe/London`). The bot checks the file at startup and refuses to run if a schedule is invalid, listing every problem it found.
+Schedules use the server's local time unless `TIMEZONE` (or the schedule's own `timezone`) is set. Invalid schedules are rejected with a list of every problem found.
 
-If WhatsApp isn't connected when a schedule fires, that run is skipped and logged. Retry queues arrive in Milestone 10.
+If WhatsApp isn't connected when a schedule fires, that run is skipped and recorded as `skipped` in message history. Retry queues arrive in Milestone 10.
+
+## Database
+
+| Table | Holds |
+|---|---|
+| `schedules`, `schedule_groups`, `schedule_messages` | Schedules, their target groups and their messages |
+| `groups` | Every group WhatsApp reports (refreshed on each connect), plus favourites |
+| `templates` | Saved message templates |
+| `settings` | Key/value settings |
+| `message_history` | One row per message: `sent`, `failed` (with the error) or `skipped` |
+
+The schema is versioned. Upgrades apply new migrations automatically on startup, and existing data is kept. While the bot is running, back up by copying `data/bot.db` together with `data/bot.db-wal`, or stop the bot first. Built-in backups come in Milestone 12.
 
 ## Configuration (`.env`)
 
@@ -88,6 +110,7 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `API_TOKEN` | empty | Bearer token for `/api/*` (except `/api/health`) |
 | `TIMEZONE` | server time | IANA timezone for schedules |
 | `SEND_DELAY_MS` | `1500` | Minimum pause between sends |
+| `DATABASE_PATH` | `data/bot.db` | SQLite database file |
 | `WA_AUTH_PATH` | `.wwebjs_auth` | Where the WhatsApp session is stored |
 | `WA_READY_TIMEOUT_MS` | `240000` | Restart if authenticated but never ready (`0` disables) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent` |
@@ -97,7 +120,7 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | Endpoint | Auth | Returns |
 |---|---|---|
 | `GET /api/health` | none | `{ ok, uptimeSeconds }` |
-| `GET /api/status` | token, if set | WhatsApp connection state and the list of schedules |
+| `GET /api/status` | token, if set | WhatsApp connection state, schedules, message counts (today and all time) and number of known groups |
 
 ```bash
 curl -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:3000/api/status
@@ -128,15 +151,23 @@ whatsappbot/
 │   │   ├── index.js              # entry point: wires everything together
 │   │   ├── app.js                # Express app
 │   │   ├── config/index.js       # env loading + validation
+│   │   ├── db/
+│   │   │   ├── index.js          # connection + migration runner
+│   │   │   ├── migrations.js     # versioned schema
+│   │   │   ├── store.js          # bundles the repositories
+│   │   │   └── repositories/     # schedules, groups, templates, settings, history
 │   │   ├── services/
-│   │   │   ├── whatsapp.service.js   # all whatsapp-web.js code
-│   │   │   └── scheduler.service.js  # cron jobs + sending
+│   │   │   ├── whatsapp.service.js       # all whatsapp-web.js code
+│   │   │   ├── scheduler.service.js      # cron jobs + sending + history
+│   │   │   └── legacyImport.service.js   # schedules.json → database
 │   │   ├── routes/               # /api/health, /api/status
 │   │   ├── middleware/           # auth, friendly error handling
 │   │   └── utils/logger.js
-│   └── test/                     # node:test unit + API tests
+│   ├── scripts/import-schedules.js   # npm run schedules:import
+│   └── test/                     # node:test unit, database + API tests
 ├── frontend/                     # React dashboard (Milestone 7)
-├── config/schedules.json         # schedules (until Milestone 2)
+├── config/schedules.json         # schedule import file
+├── data/bot.db                   # SQLite database (created on first run, git-ignored)
 ├── docs/MILESTONES.md            # roadmap and progress
 ├── 7pmbot.js                     # legacy entry point → backend/src/index.js
 └── .env.example
@@ -150,7 +181,7 @@ The WhatsApp, scheduling and HTTP layers are kept separate, and services are pas
 npm test
 ```
 
-The tests use a fake WhatsApp client, so they need neither a phone nor a network connection.
+The tests use a fake WhatsApp client and in-memory databases, so they need neither a phone nor a network connection.
 
 ## Troubleshooting
 
@@ -160,4 +191,6 @@ The tests use a fake WhatsApp client, so they need neither a phone nor a network
 
 **Logs under PM2:** `pm2 logs whatsapp-bot --lines 100`
 
-Never commit `node_modules/`, `.wwebjs_auth/`, `.wwebjs_cache/` or `.env`.
+**"Could not open the database":** check that the folder in `DATABASE_PATH` is writable and that no other copy of the bot is running.
+
+Never commit `node_modules/`, `.wwebjs_auth/`, `.wwebjs_cache/`, `data/` or `.env`.

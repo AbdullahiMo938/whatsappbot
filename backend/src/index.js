@@ -2,7 +2,9 @@
 import { loadConfig } from './config/index.js';
 import { createLogger } from './utils/logger.js';
 import { WhatsAppService } from './services/whatsapp.service.js';
-import { SchedulerService, loadSchedulesFile } from './services/scheduler.service.js';
+import { SchedulerService } from './services/scheduler.service.js';
+import { importLegacySchedules } from './services/legacyImport.service.js';
+import { createStore } from './db/store.js';
 import { createApp } from './app.js';
 
 async function main() {
@@ -17,22 +19,36 @@ async function main() {
   const log = createLogger('bot', config.logLevel);
   log.info('🚀 Starting WhatsApp bot…');
 
+  let store;
+  try {
+    store = createStore(config.database.path, { logger: log.child('db') });
+    log.info(`🗄️  Database: ${config.database.path}`);
+    importLegacySchedules(store, config.scheduler.schedulesFile, log.child('db'));
+  } catch (err) {
+    log.error(`❌ Could not open the database: ${err.message}`);
+    process.exit(1);
+  }
+
   const whatsapp = new WhatsAppService({ config: config.whatsapp, logger: log.child('whatsapp') });
   const scheduler = new SchedulerService({
     whatsapp,
     logger: log.child('scheduler'),
     timezone: config.timezone,
     sendDelayMs: config.scheduler.sendDelayMs,
+    history: store.history,
+  });
+  scheduler.load(store.schedules.list());
+
+  // Keep the stored group list in step with WhatsApp every time we connect.
+  whatsapp.on('groups', (groups) => {
+    try {
+      store.groups.sync(groups);
+    } catch (err) {
+      log.error('Could not save group list:', err.message);
+    }
   });
 
-  try {
-    scheduler.load(loadSchedulesFile(config.scheduler.schedulesFile));
-  } catch (err) {
-    log.error(`❌ ${err.message}`);
-    process.exit(1);
-  }
-
-  const app = createApp({ config, whatsapp, scheduler, logger: log.child('http') });
+  const app = createApp({ config, whatsapp, scheduler, store, logger: log.child('http') });
   const server = app.listen(config.server.port, config.server.host, () => {
     const { port } = server.address();
     log.info(`🌐 API listening on http://${config.server.host}:${port}/api`);
@@ -47,6 +63,7 @@ async function main() {
     scheduler.stop();
     server.close();
     await whatsapp.stop();
+    store.close();
     process.exit(0);
   };
   process.on('SIGINT', () => shutdown('SIGINT'));

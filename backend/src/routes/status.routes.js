@@ -1,9 +1,16 @@
 import { Router } from 'express';
 
-export function statusRoutes({ whatsapp, scheduler }) {
+export function statusRoutes({ whatsapp, scheduler, store }) {
   const router = Router();
   router.get('/', (_req, res) => {
-    res.json({ whatsapp: whatsapp.getStatus(), schedules: scheduler.list() });
+    const body = { whatsapp: whatsapp.getStatus(), schedules: scheduler.list() };
+    if (store) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      body.messages = { today: store.history.counts(today.toISOString()), allTime: store.history.counts() };
+      body.groupsKnown = store.groups.list().length;
+    }
+    res.json(body);
   });
   return router;
 }

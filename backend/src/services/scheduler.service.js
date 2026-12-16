@@ -1,6 +1,6 @@
-// Scheduling engine. Turns schedule definitions into cron jobs and sends their
-// messages through the WhatsApp service. Storage moves to SQLite in Milestone 2;
-// for now schedules are read from config/schedules.json.
+// Scheduling engine. Turns schedule definitions (loaded from SQLite) into cron
+// jobs, sends their messages through the WhatsApp service and records every
+// outcome in message history.
 import fs from 'node:fs';
 import cron from 'node-cron';
 
@@ -34,8 +34,9 @@ export function loadSchedulesFile(file) {
 }
 
 export class SchedulerService {
-  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, cronLib = cron }) {
+  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, cronLib = cron, history = null }) {
     this.whatsapp = whatsapp;
+    this.history = history; // optional HistoryRepository
     this.log = logger;
     this.timezone = timezone;
     this.sendDelayMs = sendDelayMs;
@@ -55,9 +56,10 @@ export class SchedulerService {
       this.jobs.set(schedule.id, { schedule, task: null, lastRun: null });
       return;
     }
+    const timezone = schedule.timezone || this.timezone;
     const task = this.cron.schedule(schedule.cron, () => this.run(schedule.id), {
       name: schedule.id,
-      ...(this.timezone && { timezone: this.timezone }),
+      ...(timezone && { timezone }),
     });
     this.jobs.set(schedule.id, { schedule, task, lastRun: null });
   }
@@ -78,6 +80,11 @@ export class SchedulerService {
     try {
       if (!this.whatsapp.isReady()) {
         this.log.warn(`WhatsApp not connected; schedule "${id}" skipped`);
+        for (const groupId of schedule.groupIds) {
+          for (const text of schedule.messages) {
+            this.#record({ scheduleId: id, groupId, body: text, status: 'skipped', error: 'WhatsApp not connected' });
+          }
+        }
         results.push({ status: 'skipped', reason: 'WhatsApp not connected' });
         return results;
       }
@@ -89,9 +96,12 @@ export class SchedulerService {
           try {
             await this.whatsapp.sendMessage(groupId, text);
             results.push({ groupId, status: 'sent' });
+            this.#record({ scheduleId: id, groupId, body: text, status: 'sent' });
           } catch (err) {
-            this.log.error(`Failed to send to ${groupId}:`, err?.message || err);
-            results.push({ groupId, status: 'failed', reason: err?.message || String(err) });
+            const reason = err?.message || String(err);
+            this.log.error(`Failed to send to ${groupId}:`, reason);
+            results.push({ groupId, status: 'failed', reason });
+            this.#record({ scheduleId: id, groupId, body: text, status: 'failed', error: reason });
           }
         }
       }
@@ -104,11 +114,22 @@ export class SchedulerService {
     }
   }
 
+  #record(entry) {
+    if (!this.history) return;
+    try {
+      this.history.record(entry);
+    } catch (err) {
+      // History is informational: a database hiccup must never stop sending.
+      this.log.error('Could not write message history:', err?.message || err);
+    }
+  }
+
   list() {
     return [...this.jobs.values()].map(({ schedule, lastRun }) => ({
       id: schedule.id,
       name: schedule.name || schedule.id,
       cron: schedule.cron,
+      timezone: schedule.timezone || this.timezone || null,
       enabled: schedule.enabled !== false,
       groupCount: schedule.groupIds.length,
       messageCount: schedule.messages.length,

@@ -5,8 +5,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Project Restructuring | ✅ Done (pending QR verification on a real device) |
-| 2 | Database Integration (SQLite) | ⏳ Next |
-| 3 | WhatsApp Connection Management | — |
+| 2 | Database Integration (SQLite) | ✅ Done (pending check on a real device) |
+| 3 | WhatsApp Connection Management | ⏳ Next |
 | 4 | Group Management | — |
 | 5 | Scheduling Engine | — |
 | 6 | Message Management | — |
@@ -62,3 +62,39 @@ Each milestone must be implemented, tested and documented before the next one st
 - `npm test`: config validation, schedule loading and validation, cron registration with timezone, send order, failure isolation, disconnected skip, overlap guard, connection state machine, ready watchdog, API auth and friendly errors.
 - Boot smoke test via `node 7pmbot.js`: config loaded, schedule registered, API listening, Chromium launched.
 - **Still to check by hand on a real device:** scan the QR code (or reuse the existing session), confirm the group list prints, and confirm the scheduled message arrives. To test without waiting until 10:35, temporarily set `"cron": "*/1 * * * *"`.
+
+---
+
+## Milestone 2: Database Integration ✅
+
+**What changed**
+
+- SQLite (`better-sqlite3`) is stored at `data/bot.db`. It uses WAL mode and foreign keys, and every write runs in a transaction.
+- The schema is versioned (`backend/src/db/migrations.js`), and migrations run automatically on startup. Tables: `schedules`, `schedule_groups`, `schedule_messages`, `groups`, `templates`, `settings`, `message_history`, `schema_migrations`.
+- Each area has a repository class (schedules, groups, templates, settings, history), so no other module writes SQL.
+- On first start, `config/schedules.json` is imported once. The import is recorded in `settings`, so a schedule deleted later never comes back on restart.
+- `npm run schedules:import` keeps the edit-the-file workflow available until the dashboard exists.
+- The scheduler loads schedules from the database and supports a per-schedule `timezone`. It records every message as `sent`, `failed` (with the reason) or `skipped`. A history write failure never blocks sending.
+- On every connect, the WhatsApp group list is saved to `groups`, and favourites are kept.
+- `/api/status` now also reports message counts (today and all time) and the number of known groups.
+
+**Preserved behaviour**
+
+- The original 10:35 schedule is imported unchanged and keeps running.
+- QR login, session storage and the `7pmbot.js` entry point are unchanged.
+
+**Verification**
+
+- `npm test` (34 tests), including:
+  - migrations are idempotent
+  - schedule create/read/update/enable/delete, with child rows removed on delete
+  - a failed write leaves no partial schedule behind
+  - group sync keeps favourites
+  - templates and settings round-trip
+  - history filters and counts, and survives schedule deletion
+  - data survives closing and reopening the database file
+  - the first-run import happens exactly once; an invalid import file is rejected without changes; forced re-import works
+  - the scheduler writes history; per-schedule timezones work
+  - the status API includes message counts
+- Boot smoke test run twice against the same database file: migration and import on the first start, nothing re-imported on the second.
+- **Still to check by hand:** after connecting, confirm `data/bot.db` holds your groups (`/api/status` shows `groupsKnown`), and that a scheduled send appears in `messages.today.sent`.

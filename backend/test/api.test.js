@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { buildConfig } from '../src/config/index.js';
 import { SchedulerService } from '../src/services/scheduler.service.js';
+import { createStore } from '../src/db/store.js';
 import { fakeWhatsApp, silentLogger } from './helpers.js';
 
 let server, base;
@@ -12,7 +13,9 @@ before(async () => {
   const whatsapp = fakeWhatsApp();
   const scheduler = new SchedulerService({ whatsapp, logger: silentLogger, cronLib: { schedule: () => ({ stop() {} }) } });
   scheduler.load([{ id: 's1', cron: '* * * * *', groupIds: ['g@g.us'], messages: ['m'] }]);
-  const app = createApp({ config, whatsapp, scheduler, logger: silentLogger });
+  const store = createStore(':memory:');
+  store.history.record({ groupId: 'g@g.us', body: 'm', status: 'sent' });
+  const app = createApp({ config, whatsapp, scheduler, store, logger: silentLogger });
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -34,6 +37,8 @@ test('status requires the API token', async () => {
   const body = await res.json();
   assert.equal(body.whatsapp.ready, true);
   assert.equal(body.schedules[0].id, 's1');
+  assert.equal(body.messages.allTime.sent, 1);
+  assert.equal(body.messages.today.sent, 1);
 });
 
 test('unknown routes return friendly JSON 404', async () => {
