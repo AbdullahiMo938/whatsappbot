@@ -68,4 +68,14 @@ export const migrations = [
       CREATE INDEX idx_history_status ON message_history(status, created_at DESC);
     `,
   },
+  {
+    version: 2,
+    name: 'group details and active flag',
+    up: `
+      ALTER TABLE groups ADD COLUMN active            INTEGER NOT NULL DEFAULT 1; -- 0 = no longer a member
+      ALTER TABLE groups ADD COLUMN participant_count INTEGER;
+      ALTER TABLE groups ADD COLUMN admins_only       INTEGER NOT NULL DEFAULT 0; -- only admins may post
+      ALTER TABLE groups ADD COLUMN can_send          INTEGER NOT NULL DEFAULT 1;
+    `,
+  },
 ];

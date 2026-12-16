@@ -3,6 +3,7 @@ import { requireApiToken } from '../middleware/auth.js';
 import { healthRoutes } from './health.routes.js';
 import { statusRoutes } from './status.routes.js';
 import { whatsappRoutes } from './whatsapp.routes.js';
+import { groupsRoutes } from './groups.routes.js';
 
 export function apiRoutes(deps) {
   const router = Router();
@@ -10,5 +11,6 @@ export function apiRoutes(deps) {
   router.use(requireApiToken(deps.config.server.apiToken));
   router.use('/status', statusRoutes(deps));
   router.use('/whatsapp', whatsappRoutes(deps));
+  if (deps.groups) router.use('/groups', groupsRoutes(deps));
   return router;
 }

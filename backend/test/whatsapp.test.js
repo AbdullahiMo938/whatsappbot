@@ -238,7 +238,7 @@ test('getGroups returns only groups; sendMessage refuses until ready', async () 
   await wa.start();
   await assert.rejects(wa.sendMessage('a@g.us', 'hi'), { code: 'WA_NOT_READY' });
   clients[0].emit('ready');
-  assert.deepEqual(await wa.getGroups(), [{ id: 'a@g.us', name: 'Group A' }]);
+  assert.deepEqual(await wa.getGroups(), [{ id: 'a@g.us', name: 'Group A', adminsOnly: false, canSend: true }]);
   await wa.sendMessage('a@g.us', 'hi');
   assert.deepEqual(clients[0].sent, [{ id: 'a@g.us', text: 'hi' }]);
   await wa.stop();
@@ -248,4 +248,33 @@ test('friendlyError hides raw errors', () => {
   assert.match(friendlyError(new Error('net::ERR_NAME_NOT_RESOLVED')), /internet/);
   assert.match(friendlyError(new Error('Failed to launch the browser process!')), /Chromium/);
   assert.match(friendlyError(new Error('TypeError: x is undefined')), /server logs/);
+});
+
+test('getGroups reports participants and whether we may post', async () => {
+  const { wa, clients } = setup();
+  await wa.start();
+  const me = { _serialized: '447700900000@c.us' };
+  clients[0].info.wid = { user: '447700900000', _serialized: me._serialized };
+  clients[0].getChats = async () => [
+    { isGroup: true, name: 'Open', id: { _serialized: 'o@g.us' }, participants: [{ id: me }, { id: { _serialized: 'x@c.us' } }], groupMetadata: { announce: false } },
+    { isGroup: true, name: 'Announce', id: { _serialized: 'a@g.us' }, participants: [{ id: me }], groupMetadata: { announce: true } },
+    { isGroup: true, name: 'Announce admin', id: { _serialized: 'b@g.us' }, participants: [{ id: me, isAdmin: true }], groupMetadata: { announce: true } },
+  ];
+  clients[0].emit('ready');
+  const groups = await wa.getGroups();
+  assert.deepEqual(groups.map((g) => [g.id, g.participantCount, g.adminsOnly, g.canSend]), [
+    ['o@g.us', 2, false, true], ['a@g.us', 1, true, false], ['b@g.us', 1, true, true],
+  ]);
+  await wa.stop();
+});
+
+test('group membership events are forwarded as groups_changed', async () => {
+  const { wa, clients } = setup();
+  await wa.start();
+  const seen = [];
+  wa.on('groups_changed', (e) => seen.push(e));
+  clients[0].emit('group_join', {});
+  clients[0].emit('group_leave', {});
+  assert.deepEqual(seen, ['group_join', 'group_leave']);
+  await wa.stop();
 });

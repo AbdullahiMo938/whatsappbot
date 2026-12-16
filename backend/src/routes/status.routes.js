@@ -8,7 +8,7 @@ export function statusRoutes({ whatsapp, scheduler, store }) {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       body.messages = { today: store.history.counts(today.toISOString()), allTime: store.history.counts() };
-      body.groupsKnown = store.groups.list().length;
+      body.groupsKnown = store.groups.list({ includeInactive: false }).length;
     }
     res.json(body);
   });

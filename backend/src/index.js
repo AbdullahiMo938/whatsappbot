@@ -5,6 +5,7 @@ import { WhatsAppService } from './services/whatsapp.service.js';
 import { SchedulerService } from './services/scheduler.service.js';
 import { importLegacySchedules } from './services/legacyImport.service.js';
 import { createStore } from './db/store.js';
+import { GroupsService } from './services/groups.service.js';
 import { createApp } from './app.js';
 
 async function main() {
@@ -39,16 +40,15 @@ async function main() {
   });
   scheduler.load(store.schedules.list());
 
-  // Keep the stored group list in step with WhatsApp every time we connect.
-  whatsapp.on('groups', (groups) => {
-    try {
-      store.groups.sync(groups);
-    } catch (err) {
-      log.error('Could not save group list:', err.message);
-    }
+  const groups = new GroupsService({
+    whatsapp,
+    store,
+    logger: log.child('groups'),
+    refreshIntervalMs: config.groups.refreshIntervalMs,
   });
+  groups.start();
 
-  const app = createApp({ config, whatsapp, scheduler, store, logger: log.child('http') });
+  const app = createApp({ config, whatsapp, scheduler, store, groups, logger: log.child('http') });
   const server = app.listen(config.server.port, config.server.host, () => {
     const { port } = server.address();
     log.info(`🌐 API listening on http://${config.server.host}:${port}/api`);
@@ -61,6 +61,7 @@ async function main() {
     shuttingDown = true;
     log.info(`${signal} received, shutting down…`);
     scheduler.stop();
+    groups.stop();
     server.close();
     await whatsapp.stop();
     store.close();

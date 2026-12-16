@@ -7,8 +7,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | 1 | Project Restructuring | ✅ Done (pending QR verification on a real device) |
 | 2 | Database Integration (SQLite) | ✅ Done (pending check on a real device) |
 | 3 | WhatsApp Connection Management | ✅ Done (pending check on a real device) |
-| 4 | Group Management | ⏳ Next |
-| 5 | Scheduling Engine | — |
+| 4 | Group Management | ✅ Done (pending check on a real device) |
+| 5 | Scheduling Engine | ⏳ Next |
 | 6 | Message Management | — |
 | 7 | Dashboard Interface | — |
 | 8 | Scheduling Interface | — |
@@ -156,3 +156,45 @@ Each milestone must be implemented, tested and documented before the next one st
   2. Unlink the device from your phone and confirm a new QR code appears.
   3. Open `dataUrl` from `/api/whatsapp/qr` in a browser and scan it.
   4. Turn Wi-Fi off and on and confirm the bot reconnects by itself.
+
+---
+
+## Milestone 4: Group Management ✅
+
+**What changed**
+
+- **Retrieving groups automatically.** A new `GroupsService` keeps the stored group list in step with WhatsApp. It refreshes on every connect, on `group_join` / `group_leave` / `group_update` / `group_admin_changed` (5s debounce), every `GROUP_REFRESH_INTERVAL_MINUTES`, and on demand.
+- **Group details.** Migration 2 adds `active`, `participant_count`, `admins_only` and `can_send` to `groups`. `can_send` is false for admins-only groups where you aren't an admin.
+- **Groups you've left** are marked inactive rather than deleted, and favourites are kept. An empty list from WhatsApp is treated as a glitch and never deactivates anything.
+- **Search** is case- and accent-insensitive and matches every word against the name or ID. Favourites-only and include-inactive filters are available, results are paginated, and it works offline.
+- **Selecting several groups.** `POST /api/groups/resolve` checks a list of IDs and flags unknown, inactive and read-only groups. Bulk favourite and unfavourite are supported.
+- **Refreshing safely.** Simultaneous refresh calls share one WhatsApp fetch, and manual refreshes within 10s reuse the last result.
+- **New endpoints:**
+  - `GET /api/groups`
+  - `GET /api/groups/:id`
+  - `POST /api/groups/refresh`
+  - `PUT /api/groups/:id/favourite`
+  - `PUT /api/groups/favourites`
+  - `POST /api/groups/resolve`
+- `/api/status` → `groupsKnown` now counts only groups you're still in.
+
+**Preserved behaviour**
+
+- Every group's name and ID is still printed to the terminal when WhatsApp becomes ready.
+
+**Verification**
+
+- `npm test` (65 tests), including:
+  - group details and whether you can post
+  - left groups are deactivated and come back on rejoin; favourites are kept
+  - the empty-list guard
+  - refresh sharing and throttling, and refresh while offline
+  - search: accents, multiple words, ID, pagination, favourites first, filters
+  - resolve warnings
+  - automatic sync on connect and debounced refresh after membership events
+  - every endpoint, including validation, 404s, the friendly 503 and the token check
+- Upgrade test: a database from Milestone 3 (schema version 1) was migrated to version 2 on startup, existing groups were kept, and search and favourites worked while WhatsApp was offline.
+- **Still to check by hand:**
+  1. After connecting, `GET /api/groups` lists your groups with participant counts.
+  2. Search for one of your groups by part of its name.
+  3. Leave or join a test group and confirm the list updates within a few seconds.

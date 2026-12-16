@@ -367,6 +367,11 @@ export class WhatsAppService extends EventEmitter {
       }
     });
 
+    // Membership or group details changed: let listeners refresh their group list.
+    for (const evt of ['group_join', 'group_leave', 'group_update', 'group_admin_changed']) {
+      on(evt, () => this.emit('groups_changed', evt));
+    }
+
     on('change_state', (waState) => {
       this.log.debug(`WhatsApp state changed: ${waState}`);
     });
@@ -450,8 +455,24 @@ export class WhatsAppService extends EventEmitter {
 
   async getGroups() {
     this.#assertReady();
+    const me = this.client.info?.wid?._serialized;
     const chats = await this.client.getChats();
-    return chats.filter((c) => c.isGroup).map((g) => ({ id: g.id._serialized, name: g.name }));
+    return chats.filter((c) => c.isGroup).map((g) => WhatsAppService.#describeGroup(g, me));
+  }
+
+  static #describeGroup(g, me) {
+    const group = { id: g.id._serialized, name: g.name };
+    try {
+      const participants = g.participants ?? g.groupMetadata?.participants;
+      if (Array.isArray(participants)) group.participantCount = participants.length;
+      group.adminsOnly = !!g.groupMetadata?.announce;
+      const self = participants?.find((p) => p.id?._serialized === me);
+      const isAdmin = !!(self?.isAdmin || self?.isSuperAdmin);
+      group.canSend = !group.adminsOnly || isAdmin;
+    } catch {
+      /* metadata is best-effort */
+    }
+    return group;
   }
 
   /** Preserves the original behaviour of printing every group name + ID on startup. */

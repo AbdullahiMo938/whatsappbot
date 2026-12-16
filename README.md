@@ -11,7 +11,7 @@ A Node.js bot that sends scheduled messages to WhatsApp group chats through What
 - QR code login with a persistent session (scan once), in the terminal or over the API as an image
 - Automatic reconnection with backoff, periodic health checks and connection status reporting
 - Scheduled messages to one or more groups (cron syntax, optional timezone)
-- Prints every group's name and ID on startup
+- Group management: automatic group list, search, favourites and multi-select lookups (and every group's name and ID is still printed on startup)
 - Local HTTP API (`/api/health`, `/api/status`), bound to `127.0.0.1` by default
 - SQLite database: schedules, groups, templates, settings and message history survive restarts
 - Every send (sent, failed or skipped) is recorded in message history
@@ -119,6 +119,25 @@ If WhatsApp isn't connected when a schedule fires, that run is skipped and recor
 
 The schema is versioned. Upgrades apply new migrations automatically on startup, and existing data is kept. While the bot is running, back up by copying `data/bot.db` together with `data/bot.db-wal`, or stop the bot first. Built-in backups come in Milestone 12.
 
+## Groups
+
+The bot keeps its own copy of your group list in the database, so you can browse and search groups even while WhatsApp is disconnected. The list is refreshed:
+
+- every time WhatsApp connects
+- a few seconds after you join, leave or change a group
+- every `GROUP_REFRESH_INTERVAL_MINUTES` (default 30)
+- whenever you call `POST /api/groups/refresh`
+
+For each group the bot stores:
+- name and ID
+- number of participants
+- whether only admins can post, and whether *you* can post there
+- whether you are still a member
+
+Groups you've left are kept and marked `active: false`, so schedules and favourites that refer to them aren't lost. They become active again if you rejoin.
+
+Search matches the group name or ID, ignores case and accents (`cafe` finds *Café Owners*), and every word you type must match.
+
 ## Configuration (`.env`)
 
 See [`.env.example`](.env.example) for every option. The main ones are:
@@ -137,6 +156,7 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `WA_MAX_RECONNECT_ATTEMPTS` | `0` | Exit after this many failed attempts in a row (`0` = never give up) |
 | `WA_HEALTH_CHECK_INTERVAL_MS` | `60000` | Connection health check interval (`0` disables) |
 | `WA_TERMINAL_QR` | `true` | Print the QR code in the terminal |
+| `GROUP_REFRESH_INTERVAL_MINUTES` | `30` | Periodic group list refresh (`0` disables) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent` |
 
 ## API
@@ -149,6 +169,13 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `GET /api/whatsapp/qr` | token, if set | `{ qr, dataUrl, generatedAt }` (`dataUrl` is a PNG you can open in a browser), or `409` if no scan is needed |
 | `POST /api/whatsapp/restart` | token, if set | Restarts the connection and keeps the session |
 | `POST /api/whatsapp/logout` | token, if set | Body `{"confirm": true}`. Unlinks the device and shows a new QR code |
+
+| `GET /api/groups` | token, if set | `?search=`, `&favourites=true`, `&includeInactive=true`, `&limit=` / `&offset=`. Returns `{ total, groups, lastRefresh }`, favourites first |
+| `GET /api/groups/:id` | token, if set | One group |
+| `POST /api/groups/refresh` | token, if set | Re-reads groups from WhatsApp. Returns `{ total, added, updated, deactivated }`. Repeat calls within 10s reuse the last result |
+| `PUT /api/groups/:id/favourite` | token, if set | Body `{"favourite": true}` or `false` |
+| `PUT /api/groups/favourites` | token, if set | Body `{"ids": [...], "favourite": true}`. Bulk favourite or unfavourite |
+| `POST /api/groups/resolve` | token, if set | Body `{"ids": [...]}`. Checks a multi-selection: returns the matching groups plus `unknown`, `inactive` and `cannotSend` lists |
 
 Connection states: `starting`, `qr_required`, `authenticated`, `ready`, `disconnected`, `reconnecting`, `logged_out`, `auth_failure`, `stopped`.
 
@@ -189,8 +216,9 @@ whatsappbot/
 │   │   ├── services/
 │   │   │   ├── whatsapp.service.js       # all whatsapp-web.js code
 │   │   │   ├── scheduler.service.js      # cron jobs + sending + history
+│   │   │   ├── groups.service.js         # group sync, search, favourites
 │   │   │   └── legacyImport.service.js   # schedules.json → database
-│   │   ├── routes/               # /api/health, /api/status
+│   │   ├── routes/               # /api/health, status, whatsapp, groups
 │   │   ├── middleware/           # auth, friendly error handling
 │   │   └── utils/logger.js
 │   ├── scripts/import-schedules.js   # npm run schedules:import
