@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/AbdullahiMo938/whatsappbot/main/dep
 > Until the new code is merged into `main`, use the branch instead:
 >
 > ```bash
-> curl -fsSL https://raw.githubusercontent.com/AbdullahiMo938/whatsappbot/claude/focused-knuth-rb4a6u/deploy/setup-vps.sh | BRANCH=claude/focused-knuth-rb4a6u bash
+> curl -fsSL https://raw.githubusercontent.com/AbdullahiMo938/whatsappbot/claude/vps-network-time/deploy/setup-vps.sh | BRANCH=claude/vps-network-time bash
 > ```
 
 The script installs Docker, downloads the code to `/opt/whatsapp-bot`, creates
