@@ -112,15 +112,16 @@ test('data survives closing and reopening the database (restart)', () => {
 test('legacy schedules file is imported once, then ignored', () => {
   const store = createStore(':memory:');
   const file = path.join(PROJECT_ROOT, 'config/schedules.json');
-  assert.equal(importLegacySchedules(store, file).imported, 1);
+  assert.equal(importLegacySchedules(store, file).imported, 2);
   const s = store.schedules.get('daily-1035-test');
-  assert.equal(s.cron, '35 10 * * *');
+  assert.equal(s.cron, '9 10 * * *');
   assert.deepEqual(s.groupIds, ['120363408469506959@g.us']);
   assert.deepEqual(s.messages, ['📢 test 1', '✅ test 2']);
   assert.ok(store.settings.get(IMPORT_MARKER));
 
-  // A user deleting the schedule later must not see it come back on restart.
+  // A user deleting the schedules later must not see them come back on restart.
   store.schedules.delete('daily-1035-test');
+  store.schedules.delete('daily-1900-names');
   assert.equal(importLegacySchedules(store, file).skipped, true);
   assert.equal(store.schedules.count(), 0);
   store.close();

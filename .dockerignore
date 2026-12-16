@@ -1,0 +1,10 @@
+.git
+node_modules
+.wwebjs_auth
+.wwebjs_cache
+data
+.env
+*.log
+frontend
+docs
+backend/test

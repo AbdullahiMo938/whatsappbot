@@ -1,11 +1,12 @@
 // Application entry point: wires config, services and the HTTP server together.
 import { loadConfig } from './config/index.js';
 import { createLogger } from './utils/logger.js';
-import { WhatsAppService } from './services/whatsapp.service.js';
+import { WhatsAppService, isBrowserGoneError } from './services/whatsapp.service.js';
 import { SchedulerService } from './services/scheduler.service.js';
 import { importLegacySchedules } from './services/legacyImport.service.js';
 import { createStore } from './db/store.js';
 import { createApp } from './app.js';
+import { clock } from './utils/clock.js';
 
 async function main() {
   let config;
@@ -19,6 +20,18 @@ async function main() {
   const log = createLogger('bot', config.logLevel);
   log.info('🚀 Starting WhatsApp bot…');
 
+  // A stray rejection (typically from a WhatsApp browser that was just closed
+  // during a reconnect) must not take the whole bot down: Node exits on
+  // unhandled rejections by default. Log it; the WhatsApp supervisor handles
+  // the connection itself.
+  process.on('unhandledRejection', (reason) => {
+    if (isBrowserGoneError(reason)) {
+      log.debug('Ignored error from a closed WhatsApp browser:', reason?.message || reason);
+    } else {
+      log.error('Unhandled error (bot keeps running):', reason?.stack || reason);
+    }
+  });
+
   let store;
   try {
     store = createStore(config.database.path, { logger: log.child('db') });
@@ -28,6 +41,9 @@ async function main() {
     log.error(`❌ Could not open the database: ${err.message}`);
     process.exit(1);
   }
+
+  // Take the time from internet time servers before any schedule is armed.
+  await clock.start(log.child('clock'));
 
   const whatsapp = new WhatsAppService({ config: config.whatsapp, logger: log.child('whatsapp') });
   const scheduler = new SchedulerService({
@@ -61,6 +77,7 @@ async function main() {
     shuttingDown = true;
     log.info(`${signal} received, shutting down…`);
     scheduler.stop();
+    clock.stop();
     server.close();
     await whatsapp.stop();
     store.close();

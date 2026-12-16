@@ -55,6 +55,17 @@ export function friendlyError(err) {
   return 'Unexpected WhatsApp error. Check the server logs for details.';
 }
 
+/**
+ * True for errors puppeteer raises when code keeps using a browser page that
+ * has already been closed or navigated away. whatsapp-web.js runs some page
+ * listeners without error handling, so these can surface as unhandled
+ * rejections after a client is torn down; they are harmless once it is gone.
+ */
+export function isBrowserGoneError(err) {
+  const msg = String(err?.message || err || '');
+  return /detached Frame|Target closed|Session closed|Execution context was destroyed|Navigating frame was detached|Connection closed|Protocol error.*(closed|detached|not found)/i.test(msg);
+}
+
 const withTimeout = (promise, ms, label) => {
   let t;
   return Promise.race([
@@ -244,6 +255,14 @@ export class WhatsAppService extends EventEmitter {
     this.readyAt = null;
     if (!client) return;
     client.removeAllListeners?.();
+    // whatsapp-web.js re-injects its scripts on every page navigation (e.g.
+    // right after a phone logout). Detach those page listeners first so they
+    // cannot run against a browser we are about to close.
+    try {
+      client.pupPage?.removeAllListeners?.();
+    } catch {
+      /* page already gone */
+    }
     try {
       await withTimeout(client.destroy(), this.config.destroyTimeoutMs, 'closing WhatsApp');
     } catch (err) {
@@ -363,7 +382,7 @@ export class WhatsAppService extends EventEmitter {
       try {
         await this.logGroups();
       } catch (err) {
-        this.log.error('Failed to load chats:', err?.message || err);
+        this.log.error('Failed to load chats:', err?.stack || err?.message || err);
       }
     });
 
@@ -450,8 +469,25 @@ export class WhatsAppService extends EventEmitter {
 
   async getGroups() {
     this.#assertReady();
-    const chats = await this.client.getChats();
-    return chats.filter((c) => c.isGroup).map((g) => ({ id: g.id._serialized, name: g.name }));
+    const client = this.client;
+    try {
+      const chats = await client.getChats();
+      return chats.filter((c) => c.isGroup).map((g) => ({ id: g.id._serialized, name: g.name }));
+    } catch (err) {
+      // getChats() builds a full model per chat, including its last message.
+      // Some WhatsApp Web builds reject that last-message lookup
+      // ("IDBObjectStore ... No key or key range specified"), which fails the
+      // whole list. Read just the group ids and names straight from the page.
+      if (!client.pupPage) throw err;
+      this.log.warn('Full chat list unavailable, reading group names only:', err?.message?.split('\n')[0] || err);
+      return client.pupPage.evaluate(() =>
+        window
+          .require('WAWebCollections')
+          .Chat.getModelsArray()
+          .filter((c) => c.groupMetadata || c.id?.server === 'g.us')
+          .map((c) => ({ id: c.id._serialized, name: c.formattedTitle || c.name || c.groupMetadata?.subject || null })),
+      );
+    }
   }
 
   /** Preserves the original behaviour of printing every group name + ID on startup. */
@@ -465,8 +501,10 @@ export class WhatsAppService extends EventEmitter {
 
   async sendMessage(chatId, text) {
     this.#assertReady();
-    const chat = await this.client.getChatById(chatId);
-    return chat.sendMessage(text);
+    // client.sendMessage looks the chat up without building a full chat model,
+    // avoiding the last-message lookup that some WhatsApp Web builds reject
+    // (getChatById(...).sendMessage goes through it and fails).
+    return this.client.sendMessage(chatId, text);
   }
 
   #assertReady() {

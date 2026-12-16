@@ -1,16 +1,18 @@
 export class HistoryRepository {
   constructor(db) {
     this.q = {
-      insert: db.prepare(`INSERT INTO message_history (schedule_id, group_id, body, status, error)
-                          VALUES (@scheduleId, @groupId, @body, @status, @error)`),
+      insert: db.prepare(`INSERT INTO message_history (schedule_id, group_id, body, status, error, created_at)
+                          VALUES (@scheduleId, @groupId, @body, @status, @error,
+                                  COALESCE(@at, strftime('%Y-%m-%dT%H:%M:%fZ','now')))`),
       counts: db.prepare(`SELECT status, COUNT(*) AS n FROM message_history
                           WHERE created_at >= ? GROUP BY status`),
     };
     this.db = db;
   }
 
-  record({ scheduleId = null, groupId = null, body = null, status, error = null }) {
-    return this.q.insert.run({ scheduleId, groupId, body, status, error }).lastInsertRowid;
+  /** `at` (ISO string) lets callers stamp entries with network time. */
+  record({ scheduleId = null, groupId = null, body = null, status, error = null, at = null }) {
+    return this.q.insert.run({ scheduleId, groupId, body, status, error, at }).lastInsertRowid;
   }
 
   /** Newest first. Filters: scheduleId, groupId, status. */

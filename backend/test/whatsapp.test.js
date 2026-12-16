@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WhatsAppService, ConnectionState, friendlyError } from '../src/services/whatsapp.service.js';
+import { WhatsAppService, ConnectionState, friendlyError, isBrowserGoneError } from '../src/services/whatsapp.service.js';
 import { FakeClient, silentLogger } from './helpers.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -248,4 +248,40 @@ test('friendlyError hides raw errors', () => {
   assert.match(friendlyError(new Error('net::ERR_NAME_NOT_RESOLVED')), /internet/);
   assert.match(friendlyError(new Error('Failed to launch the browser process!')), /Chromium/);
   assert.match(friendlyError(new Error('TypeError: x is undefined')), /server logs/);
+});
+
+test('phone logout detaches the old page listeners before closing the browser', async () => {
+  const { wa, clients } = setup();
+  await wa.start();
+  const first = clients[0];
+  // whatsapp-web.js keeps an async framenavigated listener that re-injects scripts;
+  // if it outlives the browser it throws "detached Frame" and used to crash the bot.
+  first.pupPage.on('framenavigated', async () => {
+    throw new Error("Attempted to use detached Frame 'X'.");
+  });
+  first.emit('ready');
+  first.emit('disconnected', 'LOGOUT');
+  await until(() => clients.length === 2, 4000);
+  assert.ok(first.destroyed);
+  assert.equal(first.pupPage.listenerCount('framenavigated'), 0);
+  await wa.stop();
+});
+
+test('isBrowserGoneError recognises errors from a closed browser only', () => {
+  assert.equal(isBrowserGoneError(new Error("Attempted to use detached Frame 'DD58'.")), true);
+  assert.equal(isBrowserGoneError(new Error('Protocol error (Runtime.callFunctionOn): Target closed')), true);
+  assert.equal(isBrowserGoneError(new Error('Execution context was destroyed, most likely because of a navigation.')), true);
+  assert.equal(isBrowserGoneError(new Error('boom')), false);
+  assert.equal(isBrowserGoneError(undefined), false);
+});
+
+test('getGroups falls back to a names-only page query when getChats() fails', async () => {
+  const err = new Error("Failed to execute 'get' on 'IDBObjectStore': No key or key range specified.");
+  const { wa, latest } = setup({ plan: [{ chatsError: err }] });
+  await wa.start();
+  latest().emit('ready');
+  assert.deepEqual(await wa.getGroups(), [{ id: 'a@g.us', name: 'Group A' }]);
+  await wa.sendMessage('a@g.us', 'hi');
+  assert.deepEqual(latest().sent, [{ id: 'a@g.us', text: 'hi' }]);
+  await wa.stop();
 });

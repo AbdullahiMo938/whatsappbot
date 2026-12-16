@@ -24,12 +24,18 @@ function fakeCron() {
   };
 }
 
-test('the shipped schedules file preserves the original 10:35 job', () => {
+test('the shipped schedules file keeps the test job (now 10:09) and adds the weekly Tuesday 7 PM names', () => {
   const list = loadSchedulesFile(path.join(PROJECT_ROOT, 'config/schedules.json'));
-  assert.equal(list.length, 1);
-  assert.equal(list[0].cron, '35 10 * * *');
-  assert.deepEqual(list[0].groupIds, ['120363408469506959@g.us']);
-  assert.deepEqual(list[0].messages, ['📢 test 1', '✅ test 2']);
+  assert.equal(list.length, 2);
+  const test1035 = list.find((s) => s.id === 'daily-1035-test');
+  assert.equal(test1035.cron, '9 10 * * *');
+  assert.deepEqual(test1035.groupIds, ['120363408469506959@g.us']);
+  assert.deepEqual(test1035.messages, ['📢 test 1', '✅ test 2']);
+  const names = list.find((s) => s.id === 'daily-1900-names');
+  assert.equal(names.cron, '0 19 * * 2'); // Tuesdays 7 PM
+  assert.equal(names.timezone, 'Europe/London');
+  assert.deepEqual(names.groupIds, ['120363408469506959@g.us']); // "Testing phase"
+  assert.deepEqual(names.messages, ['Abdullahi', 'Yasin', 'Ayoub', 'yahya', 'Ahmed']);
 });
 
 test('validateSchedule flags bad definitions', () => {

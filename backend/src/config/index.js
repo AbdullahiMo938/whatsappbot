@@ -75,9 +75,9 @@ export function buildConfig(env = process.env) {
     server: Object.freeze({ host, port, apiToken }),
     whatsapp: Object.freeze({
       authPath: resolvePath(env.WA_AUTH_PATH || '.wwebjs_auth'),
-      webVersionUrl:
-        env.WA_WEB_VERSION_URL ??
-        'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html',
+      // Unset = use the current WhatsApp Web build. The old 2.2412.54 pin from
+      // 2024 is no longer accepted reliably; set a URL here only to pin a build.
+      webVersionUrl: env.WA_WEB_VERSION_URL || null,
       headless: bool(env.WA_HEADLESS, true),
       readyTimeoutMs,
       reconnectBaseMs,

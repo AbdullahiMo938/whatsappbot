@@ -1,10 +1,73 @@
 // Scheduling engine. Turns schedule definitions (loaded from SQLite) into cron
 // jobs, sends their messages through the WhatsApp service and records every
 // outcome in message history.
+//
+// Jobs are timed against network time (utils/clock.js), never the PC clock:
+// croner only works out *when* the next run is due; the wait is measured from
+// network time and re-checked at least once a minute.
 import fs from 'node:fs';
-import cron from 'node-cron';
+import { Cron } from 'croner';
+import { clock as defaultClock } from '../utils/clock.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_WAIT_MS = 60000; // re-check against the clock at least this often
+const MAX_LATE_MS = 60000; // a run more than this late (machine asleep) is skipped, not sent late
+
+export function isValidCron(expr) {
+  if (typeof expr !== 'string' || !expr.trim()) return false;
+  try {
+    new Cron(expr, { paused: true }).stop();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A minimal cron runner driven by `clock.now()` instead of the PC clock.
+ * Same shape as node-cron: schedule(expr, fn, { timezone }) -> { stop() }.
+ */
+export function createClockedCron(clock = defaultClock, { logger } = {}) {
+  return {
+    schedule(expr, fn, { timezone, name } = {}) {
+      const pattern = new Cron(expr, { paused: true, ...(timezone && { timezone }) });
+      let timer = null;
+      let stopped = false;
+      let due = null;
+      const arm = (after) => {
+        if (stopped) return;
+        due = pattern.nextRun(new Date(after))?.getTime() ?? null;
+        if (due === null) return;
+        wait();
+      };
+      const wait = () => {
+        const remaining = due - clock.now();
+        timer = setTimeout(tick, Math.max(0, Math.min(remaining, MAX_WAIT_MS)));
+        timer.unref?.();
+      };
+      const tick = () => {
+        if (stopped) return;
+        const now = clock.now();
+        if (now < due - 2) return wait(); // not yet (long waits are chunked)
+        const late = now - due;
+        if (late > MAX_LATE_MS) {
+          logger?.warn(`Missed run of "${name || expr}" at ${new Date(due).toISOString()} (${Math.round(late / 1000)}s late; machine asleep?)`);
+        } else {
+          Promise.resolve().then(fn).catch((err) => logger?.error(`Schedule "${name || expr}" failed:`, err?.message || err));
+        }
+        arm(Math.max(now, due));
+      };
+      arm(clock.now());
+      return {
+        stop() {
+          stopped = true;
+          clearTimeout(timer);
+        },
+        nextRun: () => (due === null ? null : new Date(due)),
+      };
+    },
+  };
+}
 
 /** Validate one schedule definition; returns a list of problems (empty if OK). */
 export function validateSchedule(s, index = 0) {
@@ -12,7 +75,7 @@ export function validateSchedule(s, index = 0) {
   const errors = [];
   if (!s || typeof s !== 'object') return [`${where} must be an object`];
   if (!s.id || typeof s.id !== 'string') errors.push(`${where}: "id" is required`);
-  if (!s.cron || !cron.validate(s.cron)) errors.push(`${where}: "cron" is missing or invalid ("${s.cron}")`);
+  if (!s.cron || !isValidCron(s.cron)) errors.push(`${where}: "cron" is missing or invalid ("${s.cron}")`);
   if (!Array.isArray(s.groupIds) || s.groupIds.length === 0 || s.groupIds.some((g) => typeof g !== 'string'))
     errors.push(`${where}: "groupIds" must be a non-empty list of group IDs`);
   if (!Array.isArray(s.messages) || s.messages.length === 0 || s.messages.some((m) => typeof m !== 'string' || !m.trim()))
@@ -34,13 +97,14 @@ export function loadSchedulesFile(file) {
 }
 
 export class SchedulerService {
-  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, cronLib = cron, history = null }) {
+  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, clock = defaultClock, cronLib = null, history = null }) {
     this.whatsapp = whatsapp;
     this.history = history; // optional HistoryRepository
     this.log = logger;
     this.timezone = timezone;
     this.sendDelayMs = sendDelayMs;
-    this.cron = cronLib;
+    this.clock = clock;
+    this.cron = cronLib || createClockedCron(clock, { logger });
     this.jobs = new Map(); // id -> { schedule, task, lastRun }
     this.running = new Set();
   }
@@ -109,7 +173,7 @@ export class SchedulerService {
       this.log.info(`✔ Schedule "${schedule.name || id}": ${sent}/${results.length} message(s) sent`);
       return results;
     } finally {
-      job.lastRun = { at: new Date().toISOString(), results };
+      job.lastRun = { at: this.clock.date().toISOString(), results };
       this.running.delete(id);
     }
   }
@@ -117,7 +181,7 @@ export class SchedulerService {
   #record(entry) {
     if (!this.history) return;
     try {
-      this.history.record(entry);
+      this.history.record({ ...entry, at: this.clock.date().toISOString() });
     } catch (err) {
       // History is informational: a database hiccup must never stop sending.
       this.log.error('Could not write message history:', err?.message || err);
@@ -125,7 +189,7 @@ export class SchedulerService {
   }
 
   list() {
-    return [...this.jobs.values()].map(({ schedule, lastRun }) => ({
+    return [...this.jobs.values()].map(({ schedule, task, lastRun }) => ({
       id: schedule.id,
       name: schedule.name || schedule.id,
       cron: schedule.cron,
@@ -134,6 +198,7 @@ export class SchedulerService {
       groupCount: schedule.groupIds.length,
       messageCount: schedule.messages.length,
       lastRun: lastRun ? { at: lastRun.at } : null,
+      nextRun: task?.nextRun?.()?.toISOString() ?? null,
     }));
   }
 

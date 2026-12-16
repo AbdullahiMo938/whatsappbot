@@ -5,7 +5,7 @@ export const silentLogger = createLogger('test', 'silent');
 
 /** Stand-in for whatsapp-web.js Client: records calls, lets tests fire events. */
 export class FakeClient extends EventEmitter {
-  constructor({ initError = null, waState = 'CONNECTED', hangDestroy = false } = {}) {
+  constructor({ initError = null, waState = 'CONNECTED', hangDestroy = false, chatsError = null } = {}) {
     super();
     this.sent = [];
     this.initialized = false;
@@ -15,6 +15,11 @@ export class FakeClient extends EventEmitter {
     this.initError = initError;
     this.waState = waState;
     this.hangDestroy = hangDestroy;
+    this.chatsError = chatsError;
+    // Stands in for the puppeteer page; evaluate() answers the group-only fallback query.
+    this.pupPage = Object.assign(new EventEmitter(), {
+      evaluate: async () => [{ id: 'a@g.us', name: 'Group A' }],
+    });
     this.info = { pushname: 'Test User', wid: { user: '447700900000' }, platform: 'android' };
   }
   async initialize() {
@@ -31,10 +36,15 @@ export class FakeClient extends EventEmitter {
     return this.waState;
   }
   async getChats() {
+    if (this.chatsError) throw this.chatsError;
     return [
       { isGroup: true, name: 'Group A', id: { _serialized: 'a@g.us' } },
       { isGroup: false, name: 'Alice', id: { _serialized: 'alice@c.us' } },
     ];
+  }
+  async sendMessage(id, text) {
+    if (this.failFor.has(id)) throw new Error('boom');
+    this.sent.push({ id, text });
   }
   async getChatById(id) {
     return {
