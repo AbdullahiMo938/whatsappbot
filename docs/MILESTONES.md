@@ -1,0 +1,64 @@
+# Development Milestones
+
+Each milestone must be implemented, tested and documented before the next one starts.
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Project Restructuring | ✅ Done (pending QR verification on a real device) |
+| 2 | Database Integration (SQLite) | ⏳ Next |
+| 3 | WhatsApp Connection Management | — |
+| 4 | Group Management | — |
+| 5 | Scheduling Engine | — |
+| 6 | Message Management | — |
+| 7 | Dashboard Interface | — |
+| 8 | Scheduling Interface | — |
+| 9 | Calendar & Message History | — |
+| 10 | Reliability & Error Handling | — |
+| 11 | Notifications & Monitoring | — |
+| 12 | Deployment & Final Polish | — |
+
+## Development rules
+
+1. Never break existing functionality (QR login, group messaging, existing schedules).
+2. Persistent storage: restarts never lose schedules or settings.
+3. No hardcoded configuration.
+4. User-friendly errors: no raw JavaScript errors in the dashboard.
+5. Modular architecture: WhatsApp, scheduling, database and frontend stay separate.
+6. Test every milestone.
+7. No unnecessary infrastructure: SQLite and PM2 are enough.
+8. Security: protect the dashboard and API, and bind locally by default.
+
+---
+
+## Milestone 1: Project Restructuring ✅
+
+**What changed**
+
+- The single `7pmbot.js` script was split into `backend/src/` modules: config, WhatsApp service, scheduler service, routes, middleware and logger.
+- The hardcoded group ID, messages and 10:35 cron moved to `config/schedules.json`, with identical behaviour.
+- `.env` configuration was added, with validation at startup that reports every problem at once.
+- A small Express API (`/api/health`, `/api/status`) binds to `127.0.0.1`. It supports optional bearer-token auth, and a token is required for any non-local bind.
+- The `frontend/` folder is reserved for Milestone 7.
+- `npm start`, `npm run dev` and `npm test` (built-in `node:test`, 22 tests) were added.
+
+**Preserved behaviour**
+
+- QR login and the existing `.wwebjs_auth/` session (same folder, now resolved from the project root so the working directory doesn't matter).
+- The pinned WhatsApp Web version and the Puppeteer flags.
+- The 4-minute "authenticated but never ready" watchdog, which exits so PM2 restarts the bot.
+- Printing every group's name and ID once ready.
+- `node 7pmbot.js` and `pm2 start 7pmbot.js` still work.
+
+**Improvements made along the way**
+
+- The original code created the cron job inside the `ready` handler. If WhatsApp reconnected, a second job was added and messages were sent twice. Jobs are now registered once at startup and check the connection before sending.
+- Messages are paced by `SEND_DELAY_MS`.
+- One failed group no longer stops the others.
+- A schedule can't overlap with itself.
+- Shutdown on SIGINT/SIGTERM is graceful: cron jobs stop, the HTTP server closes and Chromium is closed.
+
+**Verification**
+
+- `npm test`: config validation, schedule loading and validation, cron registration with timezone, send order, failure isolation, disconnected skip, overlap guard, connection state machine, ready watchdog, API auth and friendly errors.
+- Boot smoke test via `node 7pmbot.js`: config loaded, schedule registered, API listening, Chromium launched.
+- **Still to check by hand on a real device:** scan the QR code (or reuse the existing session), confirm the group list prints, and confirm the scheduled message arrives. To test without waiting until 10:35, temporarily set `"cron": "*/1 * * * *"`.

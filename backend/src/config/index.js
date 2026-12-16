@@ -1,0 +1,84 @@
+// Central configuration. Every value can be overridden in `.env` or the environment;
+// nothing else in the codebase should read process.env directly.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error', 'silent'];
+
+function loadDotEnv(file) {
+  if (fs.existsSync(file) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(file);
+  }
+}
+
+const bool = (v, fallback) =>
+  v === undefined || v === '' ? fallback : ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase());
+
+const resolvePath = (p) => (path.isAbsolute(p) ? p : path.join(PROJECT_ROOT, p));
+
+/**
+ * Build and validate configuration from an env object.
+ * Throws an Error listing every problem so misconfiguration is caught at startup.
+ */
+export function buildConfig(env = process.env) {
+  const errors = [];
+
+  const port = Number(env.PORT ?? 3000);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) errors.push(`PORT must be 0-65535 (got "${env.PORT}")`);
+
+  const readyTimeoutMs = Number(env.WA_READY_TIMEOUT_MS ?? 240000);
+  if (!Number.isFinite(readyTimeoutMs) || readyTimeoutMs < 0) errors.push('WA_READY_TIMEOUT_MS must be a non-negative number');
+
+  const sendDelayMs = Number(env.SEND_DELAY_MS ?? 1500);
+  if (!Number.isFinite(sendDelayMs) || sendDelayMs < 0) errors.push('SEND_DELAY_MS must be a non-negative number');
+
+  const logLevel = (env.LOG_LEVEL || 'info').toLowerCase();
+  if (!LOG_LEVELS.includes(logLevel)) errors.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}`);
+
+  const timezone = env.TIMEZONE || undefined;
+  if (timezone) {
+    try {
+      new Intl.DateTimeFormat('en-GB', { timeZone: timezone });
+    } catch {
+      errors.push(`TIMEZONE "${timezone}" is not a valid IANA timezone (e.g. Europe/London)`);
+    }
+  }
+
+  const host = env.HOST || '127.0.0.1';
+  const apiToken = env.API_TOKEN || '';
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !apiToken) {
+    errors.push(`HOST is "${host}" (reachable from the network) but API_TOKEN is not set`);
+  }
+
+  if (errors.length) {
+    throw new Error(`Invalid configuration:\n  - ${errors.join('\n  - ')}`);
+  }
+
+  return Object.freeze({
+    env: env.NODE_ENV || 'production',
+    logLevel,
+    timezone,
+    server: Object.freeze({ host, port, apiToken }),
+    whatsapp: Object.freeze({
+      authPath: resolvePath(env.WA_AUTH_PATH || '.wwebjs_auth'),
+      webVersionUrl:
+        env.WA_WEB_VERSION_URL ??
+        'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html',
+      headless: bool(env.WA_HEADLESS, true),
+      readyTimeoutMs,
+      executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
+    }),
+    scheduler: Object.freeze({
+      schedulesFile: resolvePath(env.SCHEDULES_FILE || 'config/schedules.json'),
+      sendDelayMs,
+    }),
+  });
+}
+
+export function loadConfig() {
+  loadDotEnv(path.join(PROJECT_ROOT, '.env'));
+  return buildConfig(process.env);
+}

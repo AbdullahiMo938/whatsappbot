@@ -1,0 +1,12 @@
+{
+  "schedules": [
+    {
+      "id": "daily-1035-test",
+      "name": "Daily 10:35 test messages",
+      "cron": "35 10 * * *",
+      "groupIds": ["120363408469506959@g.us"],
+      "messages": ["📢 test 1", "✅ test 2"],
+      "enabled": true
+    }
+  ]
+}
