@@ -1,16 +1,20 @@
-# WhatsApp bot container: Node + Debian's Chromium for whatsapp-web.js.
+# WhatsApp bot container: Node + the Chrome build that matches the bundled
+# Puppeteer version (the same Chrome the bot uses on a PC). Debian's chromium
+# package is installed only for its system libraries; its newer Chromium
+# (156) authenticates but never reaches "ready" with whatsapp-web.js 1.34.
 # The login session and SQLite database live in the /data volume, so they
 # survive rebuilds and restarts.
 
 # --- build stage: compile native modules (better-sqlite3) -------------------
 FROM node:24-bookworm-slim AS build
-ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_CACHE_DIR=/opt/puppeteer
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 make g++ \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev && npm cache clean --force \
+ && npx --no-install puppeteer browsers install chrome
 
 # --- runtime stage ----------------------------------------------------------
 FROM node:24-bookworm-slim
@@ -21,7 +25,7 @@ RUN apt-get update \
  && mkdir -p /data && chown node:node /data
 
 ENV NODE_ENV=production \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    PUPPETEER_CACHE_DIR=/opt/puppeteer \
     HOST=0.0.0.0 \
     PORT=3000 \
     TIMEZONE=Europe/London \
@@ -30,6 +34,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /opt/puppeteer /opt/puppeteer
 COPY package.json 7pmbot.js ./
 COPY backend ./backend
 COPY config ./config
