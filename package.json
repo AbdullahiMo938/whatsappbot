@@ -1,18 +1,27 @@
 {
   "name": "whatsapp-bot",
   "version": "1.0.0",
-  "type": "module" ,
-  "description": "",
-  "main": "index.js",
+  "type": "module",
+  "description": "Scheduled WhatsApp group messages with a web dashboard",
+  "main": "backend/src/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node backend/src/index.js",
+    "dev": "node --watch backend/src/index.js",
+    "test": "node --test \"backend/test/**/*.test.js\"",
+    "schedules:import": "node backend/scripts/import-schedules.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "node-cron": "^4.2.1",
+    "better-sqlite3": "^12.11.1",
+    "croner": "^10.0.1",
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
-    "whatsapp-web.js": "^1.34.7"
+    "whatsapp-web.js": "^1.34.8"
+  },
+  "engines": {
+    "node": ">=20.12"
   }
 }
