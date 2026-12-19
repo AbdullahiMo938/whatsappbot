@@ -42,8 +42,11 @@ export interface UpcomingRun {
   name: string;
   at: string;
   groupIds: string[];
+  groups?: { id: string; name: string | null }[];
   messageCount: number;
 }
+
+export type DeliveryState = 'pending' | 'sent' | 'delivered' | 'read' | 'error';
 
 export interface HistoryEntry {
   id: number;
@@ -54,8 +57,13 @@ export interface HistoryEntry {
   body: string | null;
   status: 'sent' | 'failed' | 'skipped';
   error: string | null;
+  manual?: boolean;
+  delivery?: DeliveryState | null;
+  deliveryUpdatedAt?: string | null;
   createdAt: string;
 }
+
+export interface HistoryPage { total: number; entries: HistoryEntry[] }
 
 export interface DailyCounts extends Counts { date: string }
 

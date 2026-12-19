@@ -367,6 +367,12 @@ export class WhatsAppService extends EventEmitter {
       }
     });
 
+    // Delivery receipts for messages we sent (1 server, 2 delivered, 3 read, -1 error).
+    on('message_ack', (msg, ack) => {
+      const id = msg?.id?._serialized;
+      if (id && msg.fromMe !== false) this.emit('message_ack', { id, ack });
+    });
+
     // Membership or group details changed: let listeners refresh their group list.
     for (const evt of ['group_join', 'group_leave', 'group_update', 'group_admin_changed']) {
       on(evt, () => this.emit('groups_changed', evt));

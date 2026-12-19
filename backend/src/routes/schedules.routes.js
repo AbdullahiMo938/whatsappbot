@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { ScheduleError } from '../services/schedules.service.js';
 
 // Wrap handlers so thrown ScheduleErrors become friendly JSON responses.
 const handle = (fn) => async (req, res, next) => {
@@ -17,7 +18,17 @@ export function schedulesRoutes({ schedules }) {
     const list = schedules.list({ status: req.query.status, search: req.query.search });
     return { total: list.length, schedules: list };
   }));
-  router.get('/upcoming', handle((req) => ({ runs: schedules.upcoming({ days: req.query.days, limit: req.query.limit }) })));
+  // ?days=7  or  ?from=&to= (ISO timestamps) for a calendar window.
+  router.get('/upcoming', handle((req) => {
+    const when = (name) => {
+      const v = req.query[name];
+      if (v === undefined || v === '') return undefined;
+      const d = new Date(String(v));
+      if (Number.isNaN(d.getTime())) throw new ScheduleError(`"${name}" must be a timestamp like 2026-12-20T00:00:00Z.`);
+      return d;
+    };
+    return { runs: schedules.upcoming({ days: req.query.days, limit: req.query.limit, from: when('from'), to: when('to') }) };
+  }));
   router.post('/preview', handle((req) => schedules.preview(req.body, { count: req.body?.count })));
 
   router.post('/', handle((req, res) => {

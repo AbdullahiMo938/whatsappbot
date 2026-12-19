@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { CalendarClock, Copy, ListChecks, Pause, Pencil, Play, Plus, Search, Send, Trash2, Users } from 'lucide-react';
+import { CalendarClock, Copy, History, ListChecks, Pause, Pencil, Play, Plus, Search, Send, Trash2, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { errorInfo } from '../lib/errors';
 import type { Schedule, ScheduleStatus } from '../lib/types';
@@ -185,6 +185,7 @@ export function Schedules() {
                         ? <IconButton label="Pause" disabled={!!busy} onClick={() => act(s, 'pause')}><Pause className="size-4" /></IconButton>
                         : <IconButton label="Resume" disabled={!!busy} onClick={() => act(s, 'resume')}><Play className="size-4" /></IconButton>}
                       <IconButton label="Send now" disabled={!!busy || s.running} onClick={() => setPending({ kind: 'run', schedule: s })}><Send className="size-4" /></IconButton>
+                      <IconButton label="History" onClick={() => navigate(`/messages/history?scheduleId=${encodeURIComponent(s.id)}`)}><History className="size-4" /></IconButton>
                       <IconButton label="Duplicate" disabled={!!busy} onClick={() => act(s, 'duplicate')}><Copy className="size-4" /></IconButton>
                       <IconButton label="Delete" danger disabled={!!busy} onClick={() => setPending({ kind: 'delete', schedule: s })}><Trash2 className="size-4" /></IconButton>
                     </div>

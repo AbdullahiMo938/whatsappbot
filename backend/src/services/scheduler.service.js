@@ -153,10 +153,10 @@ export class SchedulerService {
     }
   }
 
-  #recordSkipped(s, at, reason) {
+  #recordSkipped(s, at, reason, { manual = false } = {}) {
     for (const groupId of s.groupIds) {
       for (const m of this.#messagesFor(s, groupId, at)) {
-        this.#record({ scheduleId: s.id, groupId, body: m.text ?? null, status: 'skipped', error: reason });
+        this.#record({ scheduleId: s.id, groupId, body: m.text ?? null, status: 'skipped', error: reason, manual });
       }
     }
   }
@@ -181,7 +181,7 @@ export class SchedulerService {
     try {
       if (!this.whatsapp.isReady()) {
         this.log.warn(`WhatsApp not connected; schedule "${label}" skipped`);
-        this.#recordSkipped(schedule, scheduledFor || this.now(), 'WhatsApp not connected');
+        this.#recordSkipped(schedule, scheduledFor || this.now(), 'WhatsApp not connected', { manual });
         results.push({ status: 'skipped', reason: 'WhatsApp not connected' });
         return results;
       }
@@ -192,21 +192,25 @@ export class SchedulerService {
           if (message.error) {
             this.log.error(`Cannot send to ${groupId}: ${message.error}`);
             results.push({ groupId, status: 'failed', reason: message.error });
-            this.#record({ scheduleId: id, groupId, body: null, status: 'failed', error: message.error });
+            this.#record({ scheduleId: id, groupId, body: null, status: 'failed', error: message.error, manual });
             continue;
           }
           const text = message.text;
           if (!first && this.sendDelayMs) await sleep(this.sendDelayMs); // pacing safeguard
           first = false;
           try {
-            await this.whatsapp.sendMessage(groupId, text);
+            const sentMsg = await this.whatsapp.sendMessage(groupId, text);
             results.push({ groupId, status: 'sent' });
-            this.#record({ scheduleId: id, groupId, body: text, status: 'sent' });
+            this.#record({
+              scheduleId: id, groupId, body: text, status: 'sent', manual,
+              waMessageId: sentMsg?.id?._serialized ?? null,
+              ack: Number.isInteger(sentMsg?.ack) ? sentMsg.ack : null,
+            });
           } catch (err) {
             const reason = err?.message || String(err);
             this.log.error(`Failed to send to ${groupId}:`, reason);
             results.push({ groupId, status: 'failed', reason });
-            this.#record({ scheduleId: id, groupId, body: text, status: 'failed', error: reason });
+            this.#record({ scheduleId: id, groupId, body: text, status: 'failed', error: reason, manual });
           }
         }
       }

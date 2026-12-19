@@ -12,8 +12,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | 6 | Message Management | ✅ Done (pending check on a real device) |
 | 7 | Dashboard Interface | ✅ Done (pending check on a real device) |
 | 8 | Scheduling Interface | ✅ Done (pending check on a real device) |
-| 9 | Calendar & Message History | ⏳ Next |
-| 10 | Reliability & Error Handling | — |
+| 9 | Calendar & Message History | ✅ Done (pending check on a real device) |
+| 10 | Reliability & Error Handling | ⏳ Next |
 | 11 | Notifications & Monitoring | — |
 | 12 | Deployment & Final Polish | — |
 
@@ -408,3 +408,68 @@ Each milestone must be implemented, tested and documented before the next one st
   1. Create a one-time schedule a few minutes ahead for a test group, and confirm it arrives with placeholders filled in.
   2. Edit a weekly schedule's days, and confirm the "Next sends" list and the Dashboard agree.
   3. Use "Send now" on a schedule while connected, and confirm the messages arrive.
+
+---
+
+## Milestone 9: Calendar & Message History ✅
+
+**What changed**
+
+- **Database migration 5** (`message_history`):
+  - `schedule_name` and `group_name` snapshots, so history still names things after a schedule is deleted or a group is left (existing rows are backfilled)
+  - `wa_message_id`, `ack` and `ack_at` for delivery status
+  - `manual` for "Send now"
+  - new indexes
+- **Delivery statuses:** the scheduler stores WhatsApp's id for each sent message. `WhatsAppService` forwards `message_ack` events, and history updates the status (pending → sent → delivered → read, or not delivered).
+  - Acks only move forward, and an error never overrides "delivered" or "read".
+  - Shown as WhatsApp-style ticks with a word, never colour alone.
+- **History API:**
+  - `GET /api/history` adds search (every word must match text, error, schedule or group name; no wildcard surprises), `delivery`, `from`/`to` (days in the bot's timezone or timestamps), `manual` and a `total` for paging.
+  - New `GET /api/history/export.csv`. Formula-like cells (`=`, `+`, `-`, `@`) are defused, quotes and newlines are escaped, and it includes a BOM so Excel shows emoji.
+  - `GET /api/history/daily` accepts `from`/`to` for the calendar.
+- **Upcoming API:** `GET /api/schedules/upcoming` accepts a `from`/`to` window (past parts skipped, at most 400 days ahead) and includes group names.
+- **Message History page** (`/messages/history`):
+  - search, status tabs, and more filters (schedule, group, delivery, date range, "Send now" only), all kept in the URL
+  - pages of 50 messages, refreshed every 30 s
+  - expandable rows with a WhatsApp-style message bubble, the full time, the reason for a failure, the delivery status, and links to the schedule
+  - **Export CSV** of the current filters
+- **Calendar page** (`/schedules/calendar`):
+  - **Month view:** the bot's days, with Monday first.
+    - Past days show sent/failed/skipped counts (dot + number, with a legend).
+    - Today and future days show the scheduled sends (time + name, "+N more"; a compact count on phones).
+    - Click or use the arrow keys to select a day. The day panel lists what's scheduled and what happened, with a link to that day's history.
+  - **Upcoming view:** the next 7, 14 or 30 days grouped by day, with links to each schedule.
+- **Shortcuts:**
+  - Schedule cards have a History button (history filtered to that schedule).
+  - The Dashboard's Upcoming and Recent problems cards link to the Calendar and History.
+
+**Preserved behaviour**
+
+- Sending, scheduling and catch-up are unchanged. Recording delivery status can never stop a send, because history write errors are only logged. Existing history keeps working and gains names.
+
+**Verification**
+
+- `npm test` (129 tests). The new `history.test.js` covers:
+  - name snapshots surviving delete, rename and leaving a group
+  - search, filters, date range, paging and total
+  - acks only moving forward
+  - the scheduler storing message IDs and the manual flag
+  - the migration 5 backfill on a version 4 database
+  - day boundaries in the bot's timezone (a BST late-evening message counts on the next day)
+  - the daily range and its limits
+  - CSV escaping, including formula defusing
+  - the upcoming-runs window and group names
+- `npm run build` (strict TypeScript).
+- Browser run against a live bot with 60 demo history entries. Each step passed:
+  1. total and paging
+  2. the status filter resets the page
+  3. search, and an expanded row showing "Delivered" and "Sent with Send now"
+  4. group + delivery filters, and clearing them
+  5. a deep link to a single day
+  6. a CSV download (3 rows for that day)
+  7. Calendar: today's cell labelled "3 sent, 1 scheduled", yesterday's details, arrow-key navigation to tomorrow, next month (31 Jan shows the "last day" schedule), and the Upcoming view (33 sends in 14 days)
+  8. no horizontal scrolling on a 390px phone in dark mode
+- **Still to check by hand:**
+  1. Send a test message with "Send now" and watch its delivery change from Sent to Delivered and Read in Message History.
+  2. Check that the Calendar's today matches your clock, and that tomorrow lists your schedules.
+  3. Export a CSV and open it in Excel or Google Sheets.

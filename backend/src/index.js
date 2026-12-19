@@ -56,6 +56,15 @@ async function main() {
   });
   scheduler.load(store.schedules.list());
 
+  // Delivery receipts (✓ sent, ✓✓ delivered, read) update message history.
+  whatsapp.on('message_ack', ({ id, ack }) => {
+    try {
+      store.history.updateAck(id, ack);
+    } catch (err) {
+      log.warn('Could not record delivery status:', err?.message || err);
+    }
+  });
+
   const groups = new GroupsService({
     whatsapp,
     store,

@@ -99,4 +99,26 @@ export const migrations = [
       CREATE INDEX idx_schedule_messages_template ON schedule_messages(template_id);
     `,
   },
+  {
+    version: 5,
+    name: 'history keeps names, delivery status and manual sends',
+    up: `
+      -- Names as they were when the message was sent, so history still reads
+      -- well after a schedule is renamed or deleted, or a group is left.
+      ALTER TABLE message_history ADD COLUMN schedule_name TEXT;
+      ALTER TABLE message_history ADD COLUMN group_name    TEXT;
+      -- WhatsApp's id for the sent message, and its delivery acknowledgement:
+      -- -1 error, 0 pending, 1 sent to server, 2 delivered, 3 read, 4 played.
+      ALTER TABLE message_history ADD COLUMN wa_message_id TEXT;
+      ALTER TABLE message_history ADD COLUMN ack           INTEGER;
+      ALTER TABLE message_history ADD COLUMN ack_at        TEXT;
+      -- 1 when sent with "Send now" rather than by the schedule.
+      ALTER TABLE message_history ADD COLUMN manual        INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX idx_history_wa_message ON message_history(wa_message_id) WHERE wa_message_id IS NOT NULL;
+      CREATE INDEX idx_history_group ON message_history(group_id, created_at DESC);
+      UPDATE message_history SET
+        schedule_name = (SELECT name FROM schedules WHERE schedules.id = message_history.schedule_id),
+        group_name    = (SELECT NULLIF(name, '') FROM groups WHERE groups.id = message_history.group_id);
+    `,
+  },
 ];

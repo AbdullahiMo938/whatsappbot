@@ -47,3 +47,28 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown;
   }
   return body as T;
 }
+
+/** Download an API file (e.g. a CSV export) with the saved token. */
+export async function downloadFile(path: string, fallbackName: string) {
+  const headers = new Headers();
+  const t = tokenStore.get();
+  if (t) headers.set('Authorization', `Bearer ${t}`);
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { headers });
+  } catch {
+    throw new ApiError('Cannot reach the bot. Is it running?', 0);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    if (res.status === 401) window.dispatchEvent(new Event(AUTH_EVENT));
+    throw new ApiError(body?.error || `Download failed (${res.status})`, res.status);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -189,9 +189,31 @@ export class SchedulesService {
     };
   }
 
-  upcoming({ days = 7, limit = 100 } = {}) {
-    const d = Math.min(Math.max(Number(days) || 7, 1), 366);
-    const until = new Date(Date.now() + d * 86400000);
-    return this.scheduler.upcoming({ until, limit: Math.min(Math.max(Number(limit) || 100, 1), 1000) });
+  /**
+   * Upcoming sends across active schedules, soonest first. Either the next
+   * `days` days, or a window [from, to) (Dates; past parts are skipped, and
+   * the window may reach at most 400 days ahead).
+   */
+  upcoming({ days = 7, limit = 100, from, to } = {}) {
+    const now = new Date();
+    let start = now;
+    let until;
+    if (from || to) {
+      start = from && from > now ? from : now;
+      const max = new Date(now.getTime() + 400 * 86400000);
+      until = to && to < max ? to : max;
+    } else {
+      const d = Math.min(Math.max(Number(days) || 7, 1), 366);
+      until = new Date(now.getTime() + d * 86400000);
+    }
+    if (until <= start) return [];
+    const names = new Map();
+    const groupName = (id) => {
+      if (!names.has(id)) names.set(id, this.store.groups.get(id)?.name || null);
+      return names.get(id);
+    };
+    return this.scheduler
+      .upcoming({ from: start, until, limit: Math.min(Math.max(Number(limit) || 100, 1), 2000) })
+      .map((r) => ({ ...r, groups: r.groupIds.map((id) => ({ id, name: groupName(id) })) }));
   }
 }

@@ -71,7 +71,18 @@ After `npm run build` and `npm start`, open **http://127.0.0.1:3000** (or your `
 - **Settings → WhatsApp Connection:** status, last health check and disconnect, recent connection events, and "Log out of WhatsApp" (asks to confirm).
 - **Settings → General & Timezone:** the default timezone, the bot's current time, message language, sending pace and limits (read-only; they are set in `.env`).
 - **Settings → Appearance:** light, dark or follow the system.
-- Message History, Calendar, Notifications, Backups and System Logs arrive in Milestones 9–12.
+- **Messages → Message History:** every message sent, failed or skipped, with:
+  - search across text, errors, groups and schedules
+  - filters for status, schedule, group, delivery, date range and "Send now" messages
+  - paging, and expandable rows showing the exact text, the reason for a failure and the delivery status
+  - **Export CSV** with the same filters (safe to open in Excel)
+  - Filters are kept in the address, so a filtered view can be bookmarked.
+- **Delivery status:** WhatsApp's ticks are recorded for each sent message: ✓ sent, ✓✓ delivered, blue ✓✓ read, or not delivered. They update while the bot is connected.
+- **Scheduling → Calendar:**
+  - **Month view:** past days show sent/failed/skipped counts, and future days show the scheduled sends. Click a day (or use the arrow keys) for details, with a link to that day's history.
+  - **Upcoming view:** the next 7, 14 or 30 days, grouped by day.
+  - Days and times use the bot's timezone.
+- Notifications, Backups and System Logs arrive in Milestones 10–12.
 
 The dashboard is served by the bot itself from `frontend/dist`; no separate web server is needed. It sends strict security headers (Content-Security-Policy, no framing) and talks only to its own API.
 
@@ -186,7 +197,7 @@ Message history stores the final text that was sent, with placeholders filled in
 | `groups` | Every group WhatsApp reports (refreshed on each connect), plus favourites |
 | `templates` | Saved message templates (linked from `schedule_messages.template_id`) |
 | `settings` | Key/value settings |
-| `message_history` | One row per message: `sent`, `failed` (with the error) or `skipped` |
+| `message_history` | One row per message: `sent`, `failed` (with the error) or `skipped`, the schedule and group names at the time, WhatsApp delivery status and whether it was a "Send now" |
 
 The schema is versioned. Upgrades apply new migrations automatically on startup, and existing data is kept. While the bot is running, back up by copying `data/bot.db` together with `data/bot.db-wal`, or stop the bot first. Built-in backups come in Milestone 12.
 
@@ -252,7 +263,7 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `POST /api/groups/resolve` | token, if set | Body `{"ids": [...]}`. Checks a multi-selection: returns the matching groups plus `unknown`, `inactive` and `cannotSend` lists |
 
 | `GET /api/schedules` | token, if set | `?status=active\|paused\|completed`, `&search=` (name or message text). Each schedule includes `description`, `status`, `nextRunAt`, `lastRunAt` and group names |
-| `GET /api/schedules/upcoming` | token, if set | `?days=7&limit=100`. Upcoming runs across all active schedules |
+| `GET /api/schedules/upcoming` | token, if set | `?days=7`, or `?from=…&to=…` (timestamps, up to 400 days ahead), `&limit=` (max 2000). Upcoming runs across all active schedules, with group names |
 | `POST /api/schedules/preview` | token, if set | Body: `recurrence` (+ optional `timezone`, `startsAt`, `endsAt`, `count`). Returns the description and next run times without saving |
 | `POST /api/schedules` | token, if set | Create. Returns `201 { schedule, warnings }` |
 | `GET /api/schedules/:id` | token, if set | One schedule |
@@ -274,9 +285,10 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `GET /api/messages/placeholders` | token, if set | Placeholders with descriptions and live examples |
 | `GET /api/messages/emoji` | token, if set | Emoji shortcodes |
 
-| `GET /api/history` | token, if set | `?status=sent\|failed\|skipped`, `&scheduleId=`, `&groupId=`, `&limit=` (max 500) / `&offset=`. Newest first, with `groupName` and `scheduleName` |
+| `GET /api/history` | token, if set | `?status=sent\|failed\|skipped`, `&delivery=pending\|sent\|delivered\|read\|error`, `&scheduleId=`, `&groupId=`, `&search=`, `&from=` / `&to=` (a day like `2026-12-20` in the bot's timezone, inclusive, or a timestamp), `&manual=true`, `&limit=` (max 500) / `&offset=`. Returns `{ total, entries }`, newest first, each with `groupName`, `scheduleName`, `delivery` and `manual` |
+| `GET /api/history/export.csv` | token, if set | Same filters as above, up to 10,000 rows, as a CSV download |
 | `GET /api/settings/general` | token, if set | Default timezone, locale, sending pace, minimum interval, grace window, group refresh interval, limits and version (read-only) |
-| `GET /api/history/daily` | token, if set | `?days=7` (1–90). Sent/failed/skipped counts per day in the bot's timezone, oldest first |
+| `GET /api/history/daily` | token, if set | `?days=7` (1–90), or `?from=2026-12-01&to=2026-12-31` (up to 366 days). Sent/failed/skipped counts per day in the bot's timezone, oldest first |
 
 Invalid input returns `400 { error, details: [...] }`, listing every problem in plain English.
 
