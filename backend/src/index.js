@@ -11,6 +11,7 @@ import { GroupsService } from './services/groups.service.js';
 import { SchedulesService } from './services/schedules.service.js';
 import { MessagesService } from './services/messages.service.js';
 import { createApp } from './app.js';
+import { createUnhandledRejectionHandler } from './utils/process.js';
 
 async function main() {
   let config;
@@ -118,6 +119,9 @@ async function main() {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  // A stray library error must not stop the bot (see utils/process.js).
+  process.on('unhandledRejection', createUnhandledRejectionHandler({ whatsapp, logger: log.child('process') }));
 
   whatsapp.on('state', ({ state, detail }) => {
     log.debug(`Connection state → ${state}${detail ? ` (${detail})` : ''}`);
