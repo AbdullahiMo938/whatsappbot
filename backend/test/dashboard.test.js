@@ -111,3 +111,17 @@ test('GET /api/history/daily buckets counts per day in the bot timezone', async 
   const clamped = await (await fetch(`${base}/api/history/daily?days=500`, auth)).json();
   assert.equal(clamped.days.length, 90);
 });
+
+test('GET /api/settings/general reports timezone, pace and limits', async () => {
+  const base = await start(dir);
+  assert.equal((await fetch(`${base}/api/settings/general`)).status, 401);
+  const s = await (await fetch(`${base}/api/settings/general`, auth)).json();
+  assert.equal(s.timezone, 'Europe/London');
+  assert.equal(s.timezoneFromEnv, true);
+  assert.equal(s.locale, 'en-GB');
+  assert.equal(s.minIntervalMinutes, 5);
+  assert.equal(s.missedRunGraceMinutes, 15);
+  assert.equal(s.sendDelaySeconds, 1.5);
+  assert.deepEqual(s.limits, { name: 100, groups: 50, messages: 10, messageLength: 4096 });
+  assert.match(s.version, /^\d+\.\d+\.\d+/);
+});

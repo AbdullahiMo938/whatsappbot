@@ -82,7 +82,7 @@ export function Dashboard() {
               {upcoming.data.runs.map((r) => (
                 <li key={`${r.scheduleId}-${r.at}`} className="flex items-center justify-between gap-3 py-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{r.name}</p>
+                    <Link to={`/schedules/${encodeURIComponent(r.scheduleId)}`} className="block truncate text-sm font-medium hover:underline">{r.name}</Link>
                     <p className="text-xs text-slate-500 dark:text-neutral-400">{plural(r.groupIds.length, 'group')} · {plural(r.messageCount, 'message')}</p>
                   </div>
                   <div className="shrink-0 text-right">

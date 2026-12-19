@@ -11,8 +11,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | 5 | Scheduling Engine | ✅ Done (pending check on a real device) |
 | 6 | Message Management | ✅ Done (pending check on a real device) |
 | 7 | Dashboard Interface | ✅ Done (pending check on a real device) |
-| 8 | Scheduling Interface | ⏳ Next |
-| 9 | Calendar & Message History | — |
+| 8 | Scheduling Interface | ✅ Done (pending check on a real device) |
+| 9 | Calendar & Message History | ⏳ Next |
 | 10 | Reliability & Error Handling | — |
 | 11 | Notifications & Monitoring | — |
 | 12 | Deployment & Final Polish | — |
@@ -353,3 +353,58 @@ Each milestone must be implemented, tested and documented before the next one st
   2. Sign in with your `API_TOKEN`.
   3. Check the connection card shows "Connected" with your number.
   4. Log out from Settings → WhatsApp Connection, scan the QR code shown on the dashboard, and confirm it reconnects.
+
+---
+
+## Milestone 8: Scheduling Interface ✅
+
+**What changed**
+
+- **All Schedules** (`/schedules`):
+  - Every schedule as a card: name, status, description, timezone, groups, next send and first message.
+  - Search, and status filters with counts.
+  - Edit, pause/resume, send now (with confirmation; results reported per message), duplicate (starts paused) and delete (with confirmation; history kept).
+- **Create / Edit Schedule** (`/schedules/new`, `/schedules/:id`):
+  - **Frequency selector:** one time, daily, weekly, monthly, custom.
+  - **Time pickers:** native time, date and date-time inputs; day-of-week toggles with Weekdays/Weekends/Every day shortcuts; day-of-month list including "Last day".
+  - **Timezone and date range:** optional timezone (all IANA zones) and inclusive start/end dates.
+  - **Live preview** of the description and the next 5 send times in the schedule's timezone, with validation errors from the server (for example, past dates or runs closer than the minimum gap).
+  - **Group selector:** search (accent-insensitive), All/Favourites/Selected views, star toggles, refresh, selected-group chips, a 50-group limit, and warnings for admins-only, left or unknown groups.
+  - **Messages:** up to 10, reorderable. Text messages get placeholder and emoji pickers, a character counter and a live preview as sent to the first selected group. Template messages show the rendered template and can be unlinked into plain text.
+  - Quick client-side checks (groups, empty messages, days) and the server's full validation shown as a list. Warnings after saving appear as notices. A browser warning appears when leaving with unsaved changes.
+- **Create Message** (`/messages/new`): compose with preview (the draft is kept for the browser session), then "Schedule this message" (opens the editor pre-filled) or "Save as template".
+- **Message Templates** (`/messages/templates`):
+  - Search, create and edit in a dialog with the message editor, duplicate.
+  - Deleting a template in use lists the schedules and offers "Delete and keep text in schedules".
+- **All Groups / Favourites** (`/groups`, `/groups/favourites`):
+  - Table with members, "admins only" and "left" badges, and copyable group IDs; show groups you've left.
+  - Star or unstar one group or many at once, refresh from WhatsApp, and "New schedule for these".
+- **General & Timezone** (`/settings/general`): read-only view of the default timezone, the bot's current time, locale, sending pace, gaps, limits and version, with the `.env` variable for each.
+- **New endpoint** `GET /api/settings/general`.
+- Shared UI: form controls (field, toggle switch, segmented control), accessible modal dialogs (native `<dialog>`), toast notices, and debounced live previews.
+- Upcoming items on the Dashboard link to their schedule.
+
+**Preserved behaviour**
+
+- No changes to scheduling, sending or storage. The dashboard uses the existing schedule, group and template APIs, so all of their validation and anti-spam limits still apply. Schedules created through the API or imported from `config/schedules.json` open and save normally in the editor.
+
+**Verification**
+
+- `npm test` (120 tests), including the new `/api/settings/general` test.
+- `npm run build` (strict TypeScript).
+- End-to-end browser run against a live bot with demo data. Each step passed:
+  1. list and filters
+  2. create a weekly schedule (days, time, groups including the admins-only warning, a placeholder inserted from the picker, a linked template) and confirm the stored recurrence, groups and messages through the API
+  3. edit a schedule's time
+  4. pause, resume, duplicate and delete
+  5. "send now" while offline shows "Nothing was sent: WhatsApp not connected"
+  6. a past one-time date shows the server's error, and no groups shows the client check
+  7. create a template, then delete one in use, with the dialog listing the schedule and the text kept in it
+  8. favourite a group and start a schedule from selected groups (pre-filled)
+  9. Create Message → schedule (pre-filled)
+  10. the General settings page
+  11. mobile size (390px) in dark mode: no horizontal scrolling
+- **Still to check by hand:**
+  1. Create a one-time schedule a few minutes ahead for a test group, and confirm it arrives with placeholders filled in.
+  2. Edit a weekly schedule's days, and confirm the "Next sends" list and the Dashboard agree.
+  3. Use "Send now" on a schedule while connected, and confirm the messages arrive.

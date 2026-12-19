@@ -59,9 +59,19 @@ After `npm run build` and `npm start`, open **http://127.0.0.1:3000** (or your `
 
 - **Sign in:** if `API_TOKEN` is set in `.env`, the dashboard asks for it. "Remember on this device" keeps it in the browser; untick it on a shared computer. Without `API_TOKEN` (local use only) there is no sign-in.
 - **Dashboard:** WhatsApp connection (with the QR code to scan when needed and a Restart button), messages sent, failed and skipped today, active schedules and groups, a 7-day chart (switchable to a table), the next upcoming messages and recent problems.
+- **Scheduling → All Schedules:** search and filter (active, paused, done), and for each schedule: edit, pause/resume, send now, duplicate and delete. "Send now" and "Delete" ask first.
+- **Scheduling → Create Schedule** (and editing an existing one), in four steps:
+  1. **Details:** name (optional) and whether it starts active or paused.
+  2. **When:** one time, daily, weekly (pick days, with Weekdays/Weekends shortcuts), monthly (a day or "last day") or custom cron, with time and date pickers, optional start/end dates and timezone. The next five send times update as you type.
+  3. **Groups:** search, favourites, "selected" view and refresh. Warns about groups where only admins can post or that you have left.
+  4. **Messages:** up to 10, in order. Write text with placeholder and emoji pickers, or link a saved template. Each shows a live WhatsApp-style preview for the first selected group.
+- **Messages → Create Message:** write and preview a message, then schedule it or save it as a template.
+- **Messages → Message Templates:** create, edit, duplicate and delete. Deleting a template that schedules use lists them and keeps a copy of the text in each.
+- **Groups → All Groups / Favourites:** search, star, copy group IDs, show groups you have left, refresh from WhatsApp, and "New schedule for these" for selected groups.
 - **Settings → WhatsApp Connection:** status, last health check and disconnect, recent connection events, and "Log out of WhatsApp" (asks to confirm).
+- **Settings → General & Timezone:** the default timezone, the bot's current time, message language, sending pace and limits (read-only; they are set in `.env`).
 - **Settings → Appearance:** light, dark or follow the system.
-- The other menu items are placeholders for Milestones 8–12.
+- Message History, Calendar, Notifications, Backups and System Logs arrive in Milestones 9–12.
 
 The dashboard is served by the bot itself from `frontend/dist`; no separate web server is needed. It sends strict security headers (Content-Security-Policy, no framing) and talks only to its own API.
 
@@ -265,6 +275,7 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `GET /api/messages/emoji` | token, if set | Emoji shortcodes |
 
 | `GET /api/history` | token, if set | `?status=sent\|failed\|skipped`, `&scheduleId=`, `&groupId=`, `&limit=` (max 500) / `&offset=`. Newest first, with `groupName` and `scheduleName` |
+| `GET /api/settings/general` | token, if set | Default timezone, locale, sending pace, minimum interval, grace window, group refresh interval, limits and version (read-only) |
 | `GET /api/history/daily` | token, if set | `?days=7` (1–90). Sent/failed/skipped counts per day in the bot's timezone, oldest first |
 
 Invalid input returns `400 { error, details: [...] }`, listing every problem in plain English.
@@ -327,14 +338,14 @@ whatsappbot/
 │   │   │   ├── messages.service.js       # templates, previews, send-time rendering
 │   │   │   ├── groups.service.js         # group sync, search, favourites
 │   │   │   └── legacyImport.service.js   # schedules.json → database
-│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules, templates, messages, history
+│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules, templates, messages, history, settings
 │   │   ├── middleware/           # auth, friendly error handling
 │   │   └── utils/logger.js
 │   ├── scripts/import-schedules.js   # npm run schedules:import
 │   └── test/                     # node:test unit, database + API tests
 ├── frontend/                     # React + TypeScript + Tailwind dashboard (npm workspace)
-│   ├── src/pages/                # Dashboard, WhatsApp settings, Appearance, …
-│   ├── src/components/           # layout/navigation, connection panel, chart, UI kit
+│   ├── src/pages/                # Dashboard, schedules, schedule editor, templates, groups, settings
+│   ├── src/components/           # layout, group picker, recurrence + message editors, dialogs, toasts, UI kit
 │   ├── src/lib/, src/hooks/      # API client, formatting, polling, theme
 │   └── dist/                     # build output served by the bot (git-ignored)
 ├── config/schedules.json         # schedule import file (first start / schedules:import)

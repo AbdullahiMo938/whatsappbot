@@ -58,3 +58,111 @@ export interface HistoryEntry {
 }
 
 export interface DailyCounts extends Counts { date: string }
+
+// ── Milestone 8: schedules, groups, templates ──────────────────────────────
+
+export type Day = 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat';
+
+export type Recurrence =
+  | { type: 'once'; at: string }
+  | { type: 'daily'; time: string }
+  | { type: 'weekly'; time: string; days: Day[] }
+  | { type: 'monthly'; time: string; day: number | 'last' }
+  | { type: 'cron'; cron: string };
+
+/** A schedule message: plain text, or a link to a saved template. */
+export type ScheduleMessage = string | { templateId: number };
+
+export interface MessageItem {
+  type: 'text' | 'template';
+  text: string | null;
+  templateId?: number;
+  name?: string | null;
+}
+
+export type ScheduleStatus = 'active' | 'paused' | 'completed';
+
+export interface Schedule {
+  id: string;
+  name: string;
+  recurrence: Recurrence;
+  timezone: string | null;
+  effectiveTimezone: string | null;
+  enabled: boolean;
+  groupIds: string[];
+  messages: ScheduleMessage[];
+  messageItems: MessageItem[];
+  groups: { id: string; name: string | null; active: boolean | null }[];
+  startsAt: string | null;
+  endsAt: string | null;
+  lastRunAt: string | null;
+  completedAt: string | null;
+  description: string;
+  status: ScheduleStatus;
+  nextRunAt: string | null;
+  running: boolean;
+}
+
+export interface ScheduleInput {
+  name: string;
+  recurrence: Recurrence;
+  timezone: string | null;
+  enabled: boolean;
+  groupIds: string[];
+  messages: ScheduleMessage[];
+  startsAt: string | null;
+  endsAt: string | null;
+}
+
+export interface SchedulePreview {
+  valid: boolean;
+  errors: string[];
+  description?: string;
+  timezone?: string | null;
+  nextRuns?: string[];
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  isFavourite: boolean;
+  active: boolean;
+  participantCount: number | null;
+  adminsOnly: boolean;
+  canSend: boolean;
+  lastSeenAt: string | null;
+}
+
+export interface GroupList { total: number; groups: Group[]; lastRefresh: string | null }
+
+export interface Template {
+  id: number;
+  name: string;
+  body: string;
+  usedBy: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MessagePreview {
+  text: string;
+  length: number;
+  placeholders: string[];
+  template: { id: number; name: string } | null;
+  warnings: string[];
+}
+
+export interface PlaceholderInfo { placeholder: string; description: string; example: string }
+export interface EmojiInfo { code: string; emoji: string }
+
+export interface GeneralSettings {
+  version: string | null;
+  timezone: string;
+  timezoneFromEnv: boolean;
+  locale: string;
+  sendDelaySeconds: number;
+  minIntervalMinutes: number;
+  missedRunGraceMinutes: number;
+  groupRefreshMinutes: number;
+  limits: { name: number; groups: number; messages: number; messageLength: number };
+}
