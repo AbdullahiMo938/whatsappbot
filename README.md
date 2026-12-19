@@ -12,6 +12,7 @@ A Node.js bot that sends scheduled messages to WhatsApp group chats through What
 - Automatic reconnection with backoff, periodic health checks and connection status reporting
 - Scheduled messages to one or more groups: one-time, daily, weekly, monthly (including "last day") or custom cron, with optional start/end dates and timezone
 - Create, edit, pause, resume, duplicate, delete and "send now" through the API
+- Saved message templates (shared by several schedules), placeholders like `{date}` and `{group_name}`, emoji shortcodes like `:soccer:`, and message previews
 - Missed runs are caught up after a restart (within a grace window), and the same run is never sent twice
 - Group management: automatic group list, search, favourites and multi-select lookups (and every group's name and ID is still printed on startup)
 - Local HTTP API (`/api/health`, `/api/status`), bound to `127.0.0.1` by default
@@ -76,7 +77,7 @@ Schedules are stored in the database and managed through the API (and later the 
 | `name` | Friendly label (defaults to a description like "Every day at 09:00") |
 | `recurrence` | When it runs; see below |
 | `groupIds` | 1–50 group IDs (`…@g.us`). Every message goes to each group |
-| `messages` | 1–10 messages, sent in order with a `SEND_DELAY_MS` pause between them |
+| `messages` | 1–10 messages, sent in order with a `SEND_DELAY_MS` pause between them. Each is either text (`"Hello {group_name}"`) or a link to a saved template (`{"templateId": 3}`) |
 | `timezone` | Optional; overrides the global `TIMEZONE` for this schedule |
 | `startsAt` / `endsAt` | Optional active window, e.g. `2027-01-01` or `2027-01-01T08:00`. A date-only end includes that whole day |
 | `enabled` | `false` to create it paused |
@@ -112,13 +113,46 @@ On the very first start, schedules in `config/schedules.json` are imported autom
 
 The file accepts the same fields as the API plus an `id`, and still accepts the old top-level `"cron"` string. Simple crons are shown as their friendly equivalent, e.g. `35 10 * * *` → "Every day at 10:35".
 
+## Messages
+
+### Placeholders
+
+Placeholders are filled in when each message is sent, separately for every group. Dates and times use the schedule's timezone and `MESSAGE_LOCALE`.
+
+| Placeholder | Example |
+|---|---|
+| `{date}` | 19 Dec 2026 |
+| `{date_short}` | 19/12/2026 |
+| `{time}` | 09:00 |
+| `{weekday}` | Saturday |
+| `{day}` / `{month}` / `{year}` | 19 / December / 2026 |
+| `{tomorrow}` | Sunday 20 Dec |
+| `{group_name}` | Family Chat |
+| `{schedule_name}` | Morning reminder |
+
+Write `{{` and `}}` for literal braces. Unknown placeholders such as a typo `{nmae}` are rejected when you save, so they can't be sent by mistake.
+
+### Emoji
+
+You can paste emoji directly 🎉, or type a shortcode such as `:soccer:` ⚽, `:loudspeaker:` 📢, `:tada:` 🎉 or `:pray:` 🙏. `GET /api/messages/emoji` lists them all. Times like `10:30:00` are never mistaken for shortcodes. WhatsApp formatting (`*bold*`, `_italic_`, `~strike~`) is sent as typed.
+
+### Templates
+
+Save a message once and use it in any number of schedules with `{"templateId": N}`. **Editing a template changes what every linked schedule sends from its next run.** Template names are unique (ignoring case). A template that's in use can't be deleted by accident: deleting it returns a list of the schedules using it. Add `?detach=true` and those schedules keep a copy of the text as an ordinary message instead.
+
+### Preview
+
+`POST /api/messages/preview` with `{"text": "…"}` or `{"templateId": N}`, plus an optional `groupId`, `at` and `timezone`, returns exactly what would be sent. It also warns about unknown placeholders or shortcodes, and about length.
+
+Message history stores the final text that was sent, with placeholders filled in.
+
 ## Database
 
 | Table | Holds |
 |---|---|
 | `schedules`, `schedule_groups`, `schedule_messages` | Schedules, their target groups and their messages |
 | `groups` | Every group WhatsApp reports (refreshed on each connect), plus favourites |
-| `templates` | Saved message templates |
+| `templates` | Saved message templates (linked from `schedule_messages.template_id`) |
 | `settings` | Key/value settings |
 | `message_history` | One row per message: `sent`, `failed` (with the error) or `skipped` |
 
@@ -157,6 +191,7 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `SCHEDULE_MIN_INTERVAL_MINUTES` | `5` | Smallest allowed gap between runs of one schedule |
 | `MISSED_RUN_GRACE_MINUTES` | `15` | How late a missed run may still be sent |
 | `DATABASE_PATH` | `data/bot.db` | SQLite database file |
+| `MESSAGE_LOCALE` | `en-GB` | Format and language for `{date}`, `{weekday}` etc. (e.g. `en-US`, `fr-FR`) |
 | `WA_AUTH_PATH` | `.wwebjs_auth` | Where the WhatsApp session is stored |
 | `WA_READY_TIMEOUT_MS` | `240000` | Reconnect if authenticated but never ready (`0` disables) |
 | `WA_RECONNECT_BASE_MS` / `WA_RECONNECT_MAX_MS` | `5000` / `300000` | Reconnect backoff range |
@@ -195,6 +230,17 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `POST /api/schedules/:id/resume` | token, if set | Resume. Refused if there are no future runs left |
 | `POST /api/schedules/:id/duplicate` | token, if set | Copy (paused). Optional body `{"name": "…"}` |
 | `POST /api/schedules/:id/run` | token, if set | Send now, without changing its timing |
+
+| `GET /api/templates` | token, if set | `?search=` (name or text). Each includes `usedBy` (number of schedules) |
+| `POST /api/templates` | token, if set | `{"name", "body"}`. Returns `201` |
+| `GET /api/templates/:id` | token, if set | Includes `usedBySchedules` |
+| `PATCH /api/templates/:id` | token, if set | Edit name and/or body; linked schedules use the new text |
+| `DELETE /api/templates/:id` | token, if set | `409` listing schedules if in use; `?detach=true` keeps a copy of the text in them |
+| `POST /api/templates/:id/duplicate` | token, if set | Copy, named "… (copy)" unless `{"name"}` is given |
+| `POST /api/templates/:id/preview` | token, if set | Preview this template (optional `groupId`, `at`, `timezone`) |
+| `POST /api/messages/preview` | token, if set | Preview `{"text"}` or `{"templateId"}` |
+| `GET /api/messages/placeholders` | token, if set | Placeholders with descriptions and live examples |
+| `GET /api/messages/emoji` | token, if set | Emoji shortcodes |
 
 Invalid input returns `400 { error, details: [...] }`, listing every problem in plain English.
 
@@ -242,6 +288,9 @@ whatsappbot/
 │   │   │   ├── migrations.js     # versioned schema
 │   │   │   ├── store.js          # bundles the repositories
 │   │   │   └── repositories/     # schedules, groups, templates, settings, history
+│   │   ├── messages/
+│   │   │   ├── placeholders.js   # {date}, {group_name}, … rendering
+│   │   │   └── emoji.js          # :shortcode: → emoji
 │   │   ├── scheduling/
 │   │   │   ├── recurrence.js     # recurrence types → run times, descriptions
 │   │   │   ├── time.js           # timezone helpers
@@ -250,9 +299,10 @@ whatsappbot/
 │   │   │   ├── whatsapp.service.js       # all whatsapp-web.js code
 │   │   │   ├── scheduler.service.js      # timers, catch-up, sending, history
 │   │   │   ├── schedules.service.js      # create/edit/pause/resume/duplicate/delete
+│   │   │   ├── messages.service.js       # templates, previews, send-time rendering
 │   │   │   ├── groups.service.js         # group sync, search, favourites
 │   │   │   └── legacyImport.service.js   # schedules.json → database
-│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules
+│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules, templates, messages
 │   │   ├── middleware/           # auth, friendly error handling
 │   │   └── utils/logger.js
 │   ├── scripts/import-schedules.js   # npm run schedules:import

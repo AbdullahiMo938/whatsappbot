@@ -90,4 +90,13 @@ export const migrations = [
       UPDATE schedules SET recurrence = json_object('type', 'cron', 'cron', cron) WHERE recurrence IS NULL;
     `,
   },
+  {
+    version: 4,
+    name: 'schedule messages can link to templates',
+    up: `
+      -- NULL = the message text is stored inline in body.
+      ALTER TABLE schedule_messages ADD COLUMN template_id INTEGER REFERENCES templates(id);
+      CREATE INDEX idx_schedule_messages_template ON schedule_messages(template_id);
+    `,
+  },
 ];

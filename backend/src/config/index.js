@@ -49,6 +49,13 @@ export function buildConfig(env = process.env) {
   const sendDelayMs = Number(env.SEND_DELAY_MS ?? 1500);
   if (!Number.isFinite(sendDelayMs) || sendDelayMs < 0) errors.push('SEND_DELAY_MS must be a non-negative number');
 
+  const locale = env.MESSAGE_LOCALE || 'en-GB';
+  try {
+    new Intl.DateTimeFormat(locale);
+  } catch {
+    errors.push(`MESSAGE_LOCALE "${locale}" is not a valid locale (e.g. en-GB, en-US, fr-FR)`);
+  }
+
   const logLevel = (env.LOG_LEVEL || 'info').toLowerCase();
   if (!LOG_LEVELS.includes(logLevel)) errors.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}`);
 
@@ -91,6 +98,7 @@ export function buildConfig(env = process.env) {
       executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
     }),
     groups: Object.freeze({ refreshIntervalMs: groupRefreshMinutes * 60 * 1000 }),
+    messages: Object.freeze({ locale }),
     database: Object.freeze({
       path: env.DATABASE_PATH === ':memory:' ? ':memory:' : resolvePath(env.DATABASE_PATH || 'data/bot.db'),
     }),

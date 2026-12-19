@@ -24,8 +24,11 @@ export class SchedulerService {
    * @param {object} [opts.history]      HistoryRepository
    * @param {object} [opts.hooks]        { onRun(id, at), onFinished(id, reason) }
    * @param {Function} [opts.now]        clock, injectable for tests
+   * @param {Function} [opts.render]     (schedule, groupId, at) → [{ text } | { error }]:
+   *                                     turns stored messages into final text (templates, placeholders)
    */
-  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, graceMs = 15 * 60000, history = null, hooks = {}, now = () => new Date() }) {
+  constructor({ whatsapp, logger, timezone, sendDelayMs = 1500, graceMs = 15 * 60000, history = null, hooks = {}, now = () => new Date(), render }) {
+    this.render = render || ((schedule) => schedule.messages.map((m) => (typeof m === 'string' ? { text: m } : { error: 'Message templates are not available' })));
     this.whatsapp = whatsapp;
     this.log = logger;
     this.timezone = timezone;
@@ -140,10 +143,26 @@ export class SchedulerService {
     this.hooks.onFinished?.(s.id, reason);
   }
 
-  #recordMissed(s, at, reason) {
-    for (const groupId of s.groupIds) {
-      for (const text of s.messages) this.#record({ scheduleId: s.id, groupId, body: text, status: 'skipped', error: reason });
+  /** Final messages for a group, never throwing: [{ text } | { error }]. */
+  #messagesFor(schedule, groupId, at) {
+    try {
+      return this.render(schedule, groupId, at);
+    } catch (err) {
+      this.log.error(`Could not prepare messages for "${schedule.id}":`, err?.message || err);
+      return schedule.messages.map(() => ({ error: 'Could not prepare the message' }));
     }
+  }
+
+  #recordSkipped(s, at, reason) {
+    for (const groupId of s.groupIds) {
+      for (const m of this.#messagesFor(s, groupId, at)) {
+        this.#record({ scheduleId: s.id, groupId, body: m.text ?? null, status: 'skipped', error: reason });
+      }
+    }
+  }
+
+  #recordMissed(s, at, reason) {
+    this.#recordSkipped(s, at, reason);
   }
 
   /** Execute a schedule now. Returns a per-message result list. */
@@ -162,17 +181,21 @@ export class SchedulerService {
     try {
       if (!this.whatsapp.isReady()) {
         this.log.warn(`WhatsApp not connected; schedule "${label}" skipped`);
-        for (const groupId of schedule.groupIds) {
-          for (const text of schedule.messages) {
-            this.#record({ scheduleId: id, groupId, body: text, status: 'skipped', error: 'WhatsApp not connected' });
-          }
-        }
+        this.#recordSkipped(schedule, scheduledFor || this.now(), 'WhatsApp not connected');
         results.push({ status: 'skipped', reason: 'WhatsApp not connected' });
         return results;
       }
       let first = true;
+      const at = scheduledFor || this.now();
       for (const groupId of schedule.groupIds) {
-        for (const text of schedule.messages) {
+        for (const message of this.#messagesFor(schedule, groupId, at)) {
+          if (message.error) {
+            this.log.error(`Cannot send to ${groupId}: ${message.error}`);
+            results.push({ groupId, status: 'failed', reason: message.error });
+            this.#record({ scheduleId: id, groupId, body: null, status: 'failed', error: message.error });
+            continue;
+          }
+          const text = message.text;
           if (!first && this.sendDelayMs) await sleep(this.sendDelayMs); // pacing safeguard
           first = false;
           try {

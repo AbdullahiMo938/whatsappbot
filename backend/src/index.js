@@ -7,6 +7,7 @@ import { importLegacySchedules } from './services/legacyImport.service.js';
 import { createStore } from './db/store.js';
 import { GroupsService } from './services/groups.service.js';
 import { SchedulesService } from './services/schedules.service.js';
+import { MessagesService } from './services/messages.service.js';
 import { createApp } from './app.js';
 
 async function main() {
@@ -32,6 +33,13 @@ async function main() {
   }
 
   const whatsapp = new WhatsAppService({ config: config.whatsapp, logger: log.child('whatsapp') });
+  const messages = new MessagesService({
+    store,
+    logger: log.child('messages'),
+    timezone: config.timezone,
+    locale: config.messages.locale,
+  });
+
   const scheduler = new SchedulerService({
     whatsapp,
     logger: log.child('scheduler'),
@@ -39,6 +47,7 @@ async function main() {
     sendDelayMs: config.scheduler.sendDelayMs,
     graceMs: config.scheduler.graceMs,
     history: store.history,
+    render: (schedule, groupId, at) => messages.resolve(schedule, groupId, at),
     hooks: {
       onRun: (id, at) => store.schedules.markRun(id, at),
       onFinished: (id) => store.schedules.markCompleted(id),
@@ -58,12 +67,13 @@ async function main() {
     store,
     scheduler,
     groups,
+    messages,
     logger: log.child('schedules'),
     timezone: config.timezone,
     minIntervalMs: config.scheduler.minIntervalMs,
   });
 
-  const app = createApp({ config, whatsapp, scheduler, store, groups, schedules, logger: log.child('http') });
+  const app = createApp({ config, whatsapp, scheduler, store, groups, schedules, messages, logger: log.child('http') });
   const server = app.listen(config.server.port, config.server.host, () => {
     const { port } = server.address();
     log.info(`🌐 API listening on http://${config.server.host}:${port}/api`);

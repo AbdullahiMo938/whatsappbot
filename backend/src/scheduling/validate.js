@@ -1,6 +1,7 @@
 // Validation + normalisation of schedule input from the API or the import file.
 import { validateRecurrence, normaliseRecurrence, fromCron, nextRuns, minimumGapMs, windowOf } from './recurrence.js';
 import { isValidTimezone, parseWall, wallToDate } from './time.js';
+import { unknownPlaceholders } from '../messages/placeholders.js';
 
 export const LIMITS = Object.freeze({ name: 100, groups: 50, messages: 10, messageLength: 4096 });
 const GROUP_ID = /^[\w.-]+@g\.us$/;
@@ -36,11 +37,19 @@ export function validateScheduleInput(input, { tz, minIntervalMs = 0, now = new 
   const badIds = groupIds.filter((g) => typeof g !== 'string' || !GROUP_ID.test(g));
   if (badIds.length) errors.push(`Not valid group IDs: ${badIds.slice(0, 5).join(', ')}`);
 
-  const messages = Array.isArray(input.messages) ? input.messages.map((m) => (typeof m === 'string' ? m : '')) : [];
+  // Each message is inline text or { templateId } linking to a saved template.
+  const rawMessages = Array.isArray(input.messages) ? input.messages : [];
+  const isLink = (m) => m && typeof m === 'object' && !Array.isArray(m);
+  const messages = rawMessages.map((m) => (isLink(m) ? { templateId: Number(m.templateId) } : typeof m === 'string' ? m : ''));
+  const texts = messages.filter((m) => typeof m === 'string');
   if (!messages.length) errors.push('Add at least one message.');
   else if (messages.length > LIMITS.messages) errors.push(`A schedule can send at most ${LIMITS.messages} messages per run.`);
-  if (messages.some((m) => !m.trim())) errors.push('Messages cannot be empty.');
-  if (messages.some((m) => m.length > LIMITS.messageLength)) errors.push(`Each message must be at most ${LIMITS.messageLength} characters.`);
+  if (texts.some((m) => !m.trim())) errors.push('Messages cannot be empty.');
+  if (texts.some((m) => m.length > LIMITS.messageLength)) errors.push(`Each message must be at most ${LIMITS.messageLength} characters.`);
+  if (messages.some((m) => typeof m !== 'string' && !(Number.isInteger(m.templateId) && m.templateId > 0)))
+    errors.push('Template links must look like {"templateId": 3}.');
+  const unknown = [...new Set(texts.flatMap(unknownPlaceholders))];
+  if (unknown.length) errors.push(`Unknown placeholder(s): ${unknown.join(', ')}. Write {{ and }} for literal braces.`);
 
   for (const key of ['startsAt', 'endsAt']) {
     if (input[key] && !parseWall(input[key])) errors.push(`${key === 'startsAt' ? 'Start' : 'End'} date must look like 2026-12-20 or 2026-12-20T09:30.`);
@@ -55,7 +64,7 @@ export function validateScheduleInput(input, { tz, minIntervalMs = 0, now = new 
     recurrence,
     timezone,
     groupIds,
-    messages: messages.map((m) => m.replace(/\r\n/g, '\n')),
+    messages: messages.map((m) => (typeof m === 'string' ? m.replace(/\r\n/g, '\n') : m)),
     enabled: input.enabled !== false,
     startsAt: input.startsAt || null,
     endsAt: input.endsAt || null,

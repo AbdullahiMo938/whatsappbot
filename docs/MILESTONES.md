@@ -9,8 +9,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | 3 | WhatsApp Connection Management | ✅ Done (pending check on a real device) |
 | 4 | Group Management | ✅ Done (pending check on a real device) |
 | 5 | Scheduling Engine | ✅ Done (pending check on a real device) |
-| 6 | Message Management | ⏳ Next |
-| 7 | Dashboard Interface | — |
+| 6 | Message Management | ✅ Done (pending check on a real device) |
+| 7 | Dashboard Interface | ⏳ Next |
 | 8 | Scheduling Interface | — |
 | 9 | Calendar & Message History | — |
 | 10 | Reliability & Error Handling | — |
@@ -250,3 +250,51 @@ Each milestone must be implemented, tested and documented before the next one st
   1. Create a one-time schedule 2 minutes ahead for a test group and confirm the message arrives and the schedule shows `completed`.
   2. Try `POST /api/schedules/:id/run`.
   3. Stop the bot just before a run, start it again within 15 minutes, and confirm the message is sent late.
+
+---
+
+## Milestone 6: Message Management ✅
+
+**What changed**
+
+- **Placeholders** (`backend/src/messages/placeholders.js`): `{date}`, `{date_short}`, `{time}`, `{weekday}`, `{day}`, `{month}`, `{year}`, `{tomorrow}`, `{group_name}` and `{schedule_name}`.
+  - They're filled in at send time, per group, in the schedule's timezone and `MESSAGE_LOCALE`.
+  - `{{` and `}}` give literal braces.
+  - Unknown placeholders are rejected when saving.
+- **Emoji:** real emoji work as-is, and ~120 `:shortcodes:` are expanded when sending. Shortcodes must start with a letter, so times like `10:30:00` are untouched. Unknown codes are kept, and the preview warns about them.
+- **Templates** (`MessagesService`, `/api/templates`): create, edit, search, duplicate (with automatic "(copy N)" names), and preview.
+  - Names are unique, ignoring case.
+  - Each template shows how many schedules use it and which ones.
+- **Linking templates to schedules:** schedule messages can be text or `{"templateId": N}`, using migration 4 (`schedule_messages.template_id`). Editing a template updates every schedule that uses it.
+  - Linking a template that doesn't exist is rejected.
+  - Deleting a template that's in use is refused with the list of schedules (409), unless `?detach=true`, which copies its text into them first.
+  - If a template disappears anyway, only that message fails at send time, with a clear reason.
+- **Preview** (`/api/messages/preview`): shows the exact final text for a given group and time, the placeholders used, and warnings. `/api/messages/placeholders` (with live examples) and `/api/messages/emoji` feed the dashboard's helpers.
+- **Engine:** the scheduler gets a `render` hook, so stored messages become final text right before sending. Message history now stores the final text that was sent.
+- **Schedule details:** schedule views include `messageItems` with template names and text, and schedule search also matches template names and text.
+
+**Preserved behaviour**
+
+- Plain text messages (including the original 10:35 schedule's) are sent exactly as before. The only change is that `:shortcodes:` and `{placeholders}` are now expanded.
+
+**Verification**
+
+- `npm test` (114 tests), including:
+  - shortcode expansion, with times left alone
+  - placeholder rendering across timezones and locales, escaping, and detecting unknown or used placeholders
+  - template validation and unique names, update, search, duplicate naming
+  - deleting a template that's in use: refusal and detach
+  - per-group rendering, and edits reaching linked schedules
+  - preview warnings
+  - the engine sending rendered text, recording it, and failing only the missing template
+  - schedule template links and validation
+  - the template and message API endpoints
+- Live test against a database from Milestone 5:
+  - migration 4 applied
+  - a template preview rendered *"📢 Hello Old Group, it is Saturday 19 Dec 2026 13:51"* in London time
+  - deleting the template while in use was refused, naming the schedule
+  - the one-time schedule fired, and history recorded the final text with emoji and placeholders filled in
+- **Still to check by hand:**
+  1. Create a template with `{group_name}` and `{weekday}`, and link it in a one-time schedule targeting two groups.
+  2. Confirm each group receives its own name.
+  3. Edit the template, use "send now" (`POST /api/schedules/:id/run`), and confirm the new text arrives.

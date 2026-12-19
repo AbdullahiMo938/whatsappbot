@@ -17,8 +17,9 @@ const notFound = () => new ScheduleError('Schedule not found.', { status: 404 })
 const EDITABLE = ['name', 'recurrence', 'timezone', 'groupIds', 'messages', 'enabled', 'startsAt', 'endsAt'];
 
 export class SchedulesService {
-  constructor({ store, scheduler, groups, logger, timezone, minIntervalMs = 5 * 60000 }) {
+  constructor({ store, scheduler, groups, messages, logger, timezone, minIntervalMs = 5 * 60000 }) {
     this.store = store;
+    this.messages = messages; // optional MessagesService, for template checks
     this.scheduler = scheduler;
     this.groups = groups; // optional GroupsService, for warnings + names
     this.log = logger;
@@ -29,6 +30,12 @@ export class SchedulesService {
   #validate(input, opts = {}) {
     const { value, errors } = validateScheduleInput(input, { tz: this.timezone, minIntervalMs: this.minIntervalMs, ...opts });
     if (errors.length) throw new ScheduleError(errors.join(' '), { details: errors });
+    const missing = value.messages.filter((m) => typeof m !== 'string').map((m) => m.templateId)
+      .filter((tid) => !this.store.templates.get(tid));
+    if (missing.length) {
+      const msg = `Template(s) not found: ${[...new Set(missing)].map((t) => `#${t}`).join(', ')}.`;
+      throw new ScheduleError(msg, { details: [msg] });
+    }
     if (!value.name) value.name = describe(value.recurrence);
     return value;
   }
@@ -55,6 +62,12 @@ export class SchedulesService {
       status,
       nextRunAt: status === 'active' ? info.nextRunAt ?? null : null,
       running: !!info.running,
+      // Messages with linked templates expanded, for display.
+      messageItems: s.messages.map((m) => {
+        if (typeof m === 'string') return { type: 'text', text: m };
+        const t = this.store.templates.get(m.templateId);
+        return { type: 'template', templateId: m.templateId, name: t?.name ?? null, text: t?.body ?? null };
+      }),
       groups: s.groupIds.map((id) => {
         const g = this.store.groups.get(id);
         return { id, name: g?.name ?? null, active: g ? g.active : null };
@@ -75,7 +88,8 @@ export class SchedulesService {
       .list()
       .map((s) => this.#view(s))
       .filter((s) => !status || s.status === status)
-      .filter((s) => !q || s.name.toLowerCase().includes(q) || s.messages.some((m) => m.toLowerCase().includes(q)));
+      .filter((s) => !q || s.name.toLowerCase().includes(q)
+        || s.messageItems.some((m) => (m.text || '').toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q)));
   }
 
   get(id) {

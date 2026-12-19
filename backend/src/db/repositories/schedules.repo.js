@@ -13,7 +13,7 @@ export class SchedulesRepository {
       all: db.prepare('SELECT * FROM schedules ORDER BY created_at, id'),
       one: db.prepare('SELECT * FROM schedules WHERE id = ?'),
       groups: db.prepare('SELECT group_id FROM schedule_groups WHERE schedule_id = ? ORDER BY position').pluck(),
-      messages: db.prepare('SELECT body FROM schedule_messages WHERE schedule_id = ? ORDER BY position').pluck(),
+      messages: db.prepare('SELECT body, template_id FROM schedule_messages WHERE schedule_id = ? ORDER BY position'),
       insert: db.prepare(`INSERT INTO schedules (id, name, cron, recurrence, timezone, enabled, starts_at, ends_at)
                           VALUES (@id, @name, @cron, @recurrence, @timezone, @enabled, @startsAt, @endsAt)`),
       update: db.prepare(`UPDATE schedules SET name=@name, cron=@cron, recurrence=@recurrence, timezone=@timezone,
@@ -27,7 +27,10 @@ export class SchedulesRepository {
       clearGroups: db.prepare('DELETE FROM schedule_groups WHERE schedule_id = ?'),
       clearMessages: db.prepare('DELETE FROM schedule_messages WHERE schedule_id = ?'),
       addGroup: db.prepare('INSERT INTO schedule_groups (schedule_id, group_id, position) VALUES (?, ?, ?)'),
-      addMessage: db.prepare('INSERT INTO schedule_messages (schedule_id, position, body) VALUES (?, ?, ?)'),
+      addMessage: db.prepare('INSERT INTO schedule_messages (schedule_id, position, body, template_id) VALUES (?, ?, ?, ?)'),
+      usingTemplate: db.prepare(`SELECT DISTINCT s.id, s.name FROM schedule_messages m JOIN schedules s ON s.id = m.schedule_id
+                                 WHERE m.template_id = ? ORDER BY s.name`),
+      inlineTemplate: db.prepare('UPDATE schedule_messages SET body = ?, template_id = NULL WHERE template_id = ?'),
       count: db.prepare('SELECT COUNT(*) FROM schedules').pluck(),
     };
   }
@@ -50,7 +53,8 @@ export class SchedulesRepository {
       timezone: row.timezone,
       enabled: !!row.enabled,
       groupIds: this.q.groups.all(row.id),
-      messages: this.q.messages.all(row.id),
+      // Each message is either inline text or a link to a saved template.
+      messages: this.q.messages.all(row.id).map((m) => (m.template_id ? { templateId: m.template_id } : m.body)),
       startsAt: row.starts_at,
       endsAt: row.ends_at,
       lastRunAt: row.last_run_at,
@@ -64,7 +68,8 @@ export class SchedulesRepository {
     this.q.clearGroups.run(s.id);
     this.q.clearMessages.run(s.id);
     [...new Set(s.groupIds)].forEach((g, i) => this.q.addGroup.run(s.id, g, i));
-    s.messages.forEach((m, i) => this.q.addMessage.run(s.id, i, m));
+    s.messages.forEach((m, i) =>
+      typeof m === 'string' ? this.q.addMessage.run(s.id, i, m, null) : this.q.addMessage.run(s.id, i, '', m.templateId));
   }
 
   #params(s) {
@@ -125,5 +130,15 @@ export class SchedulesRepository {
 
   delete(id) {
     return this.q.del.run(id).changes > 0;
+  }
+
+  /** Schedules whose messages link to a template: [{ id, name }]. */
+  usingTemplate(templateId) {
+    return this.q.usingTemplate.all(templateId);
+  }
+
+  /** Replace links to a template with a copy of its text (before deleting it). */
+  inlineTemplate(templateId, body) {
+    return this.q.inlineTemplate.run(body, templateId).changes;
   }
 }
