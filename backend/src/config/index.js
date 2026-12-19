@@ -44,6 +44,10 @@ export function buildConfig(env = process.env) {
   const reconnectMaxMs = num('WA_RECONNECT_MAX_MS', 300000, 100);
   const maxReconnectAttempts = num('WA_MAX_RECONNECT_ATTEMPTS', 0);
   const healthCheckIntervalMs = num('WA_HEALTH_CHECK_INTERVAL_MS', 60000);
+  const healthCheckTimeoutMs = num('WA_HEALTH_CHECK_TIMEOUT_MS', 20000, 1000);
+  // How long WhatsApp Web may take to load, and the browser to answer one call. Raise on slow servers.
+  const authTimeoutMs = num('WA_AUTH_TIMEOUT_MS', 30000, 1000);
+  const protocolTimeoutMs = num('WA_PROTOCOL_TIMEOUT_MS', 180000, 1000);
   const groupRefreshMinutes = num('GROUP_REFRESH_INTERVAL_MINUTES', 30);
   const minIntervalMinutes = num('SCHEDULE_MIN_INTERVAL_MINUTES', 5);
   const missedGraceMinutes = num('MISSED_RUN_GRACE_MINUTES', 15);
@@ -98,6 +102,12 @@ export function buildConfig(env = process.env) {
       reconnectMaxMs,
       maxReconnectAttempts,
       healthCheckIntervalMs,
+      healthCheckTimeoutMs,
+      authTimeoutMs,
+      protocolTimeoutMs,
+      // Delete Chrome's profile lock files before launching. Only safe where a single
+      // bot uses the login folder (e.g. inside Docker, where a replaced container leaves them behind).
+      clearBrowserLocks: bool(env.WA_CLEAR_BROWSER_LOCKS, false),
       terminalQr: bool(env.WA_TERMINAL_QR, true),
       executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
     }),

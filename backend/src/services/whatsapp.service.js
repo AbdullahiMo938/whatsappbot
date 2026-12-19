@@ -102,12 +102,14 @@ export class WhatsAppService extends EventEmitter {
   static createClient(cfg) {
     return new Client({
       authStrategy: new LocalAuth({ dataPath: cfg.authPath }),
+      ...(cfg.authTimeoutMs && { authTimeoutMs: cfg.authTimeoutMs }),
       ...(cfg.webVersionUrl && {
         webVersionCache: { type: 'remote', remotePath: cfg.webVersionUrl },
       }),
       puppeteer: {
         headless: cfg.headless,
         executablePath: cfg.executablePath,
+        ...(cfg.protocolTimeoutMs && { protocolTimeout: cfg.protocolTimeoutMs }),
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
       },
     });
@@ -222,6 +224,7 @@ export class WhatsAppService extends EventEmitter {
     if (this.stopped) return;
     this.lastQr = null;
     this.#setState(ConnectionState.STARTING);
+    if (this.config.clearBrowserLocks) await this.#clearBrowserLocks();
     const client = this.clientFactory(this.config);
     this.client = client;
     this.#bindEvents(client);
@@ -252,6 +255,18 @@ export class WhatsAppService extends EventEmitter {
         client.pupBrowser?.process?.()?.kill('SIGKILL');
       } catch {
         /* already gone */
+      }
+    }
+  }
+
+  /** Remove Chrome's profile locks left behind by a browser that no longer exists. */
+  async #clearBrowserLocks() {
+    const dir = path.join(this.config.authPath || '.wwebjs_auth', 'session');
+    for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+      try {
+        await fs.rm(path.join(dir, name), { force: true });
+      } catch (err) {
+        this.log.warn(`Could not remove ${name}:`, err?.message || err);
       }
     }
   }

@@ -278,3 +278,17 @@ test('group membership events are forwarded as groups_changed', async () => {
   assert.deepEqual(seen, ['group_join', 'group_leave']);
   await wa.stop();
 });
+
+test('clearBrowserLocks removes stale Chrome profile locks before launching', async () => {
+  for (const clear of [true, false]) {
+    const { wa } = setup({ config: { clearBrowserLocks: clear } });
+    const session = path.join(wa.config.authPath, 'session');
+    fs.mkdirSync(session, { recursive: true });
+    fs.writeFileSync(path.join(session, 'SingletonLock'), 'gone-host-62');
+    fs.writeFileSync(path.join(session, 'Preferences'), '{}');
+    await wa.start();
+    assert.equal(fs.existsSync(path.join(session, 'SingletonLock')), !clear);
+    assert.ok(fs.existsSync(path.join(session, 'Preferences')), 'the login itself is kept');
+    await wa.stop();
+  }
+});

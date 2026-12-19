@@ -43,7 +43,9 @@ ENV NODE_ENV=production \
     TIMEZONE=Europe/London \
     WA_AUTH_PATH=/data/wwebjs_auth \
     DATABASE_PATH=/data/bot.db \
-    WA_TERMINAL_QR=true
+    WA_TERMINAL_QR=true \
+    WA_CLEAR_BROWSER_LOCKS=true \
+    WA_AUTH_TIMEOUT_MS=180000
 
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
