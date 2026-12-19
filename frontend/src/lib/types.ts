@@ -141,7 +141,9 @@ export interface Group {
   lastSeenAt: string | null;
 }
 
-export interface GroupList { total: number; groups: Group[]; lastRefresh: string | null }
+export interface GroupRefresh { at: string; reason: string; total: number; added: number; updated: number; deactivated: number }
+
+export interface GroupList { total: number; groups: Group[]; lastRefresh: GroupRefresh | null }
 
 export interface Template {
   id: number;

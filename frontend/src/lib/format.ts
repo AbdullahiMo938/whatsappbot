@@ -7,6 +7,7 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 export function relativeTime(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '—';
   const diff = (new Date(iso).getTime() - now) / 1000;
+  if (!Number.isFinite(diff)) return '—'; // never let a bad date crash the page
   for (const [unit, secs] of UNITS) {
     if (Math.abs(diff) >= secs || unit === 'second') return rtf.format(Math.round(diff / secs), unit);
   }

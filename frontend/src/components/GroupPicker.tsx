@@ -160,7 +160,7 @@ export function GroupPicker({ value, onChange, max = 50 }: { value: string[]; on
       </div>
       {data && (
         <p className="mt-1 text-xs text-slate-500 dark:text-neutral-400">
-          {data.groups.filter((g) => g.active).length} groups · list updated {data.lastRefresh ? relativeTime(data.lastRefresh) : 'never'}
+          {data.groups.filter((g) => g.active).length} groups · list updated {data.lastRefresh ? relativeTime(data.lastRefresh.at) : 'never'}
           {shown.length > 0 && filter === 'all' && !q && (
             <> · <button type="button" className="underline" onClick={() => onChange([...new Set([...value, ...shown.filter((g) => g.active && g.canSend && g.isFavourite).map((g) => g.id)])].slice(0, max))}>select all favourites</button></>
           )}

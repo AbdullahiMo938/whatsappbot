@@ -168,7 +168,7 @@ export function Groups({ favouritesOnly = false }: { favouritesOnly?: boolean })
           </table>
         )}
       </Card>
-      {data && <p className="mt-2 text-xs text-slate-500 dark:text-neutral-400">Showing {shown.length} of {data.groups.length} · updated {data.lastRefresh ? relativeTime(data.lastRefresh) : 'never'}. The list also refreshes automatically.</p>}
+      {data && <p className="mt-2 text-xs text-slate-500 dark:text-neutral-400">Showing {shown.length} of {data.groups.length} · updated {data.lastRefresh ? relativeTime(data.lastRefresh.at) : 'never'}. The list also refreshes automatically.</p>}
     </>
   );
 }
