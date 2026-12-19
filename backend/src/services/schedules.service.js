@@ -17,7 +17,8 @@ const notFound = () => new ScheduleError('Schedule not found.', { status: 404 })
 const EDITABLE = ['name', 'recurrence', 'timezone', 'groupIds', 'messages', 'enabled', 'startsAt', 'endsAt'];
 
 export class SchedulesService {
-  constructor({ store, scheduler, groups, messages, logger, timezone, minIntervalMs = 5 * 60000 }) {
+  constructor({ store, scheduler, groups, messages, logger, timezone, minIntervalMs = 5 * 60000, now = () => new Date() }) {
+    this.now = now;
     this.store = store;
     this.messages = messages; // optional MessagesService, for template checks
     this.scheduler = scheduler;
@@ -28,7 +29,7 @@ export class SchedulesService {
   }
 
   #validate(input, opts = {}) {
-    const { value, errors } = validateScheduleInput(input, { tz: this.timezone, minIntervalMs: this.minIntervalMs, ...opts });
+    const { value, errors } = validateScheduleInput(input, { tz: this.timezone, minIntervalMs: this.minIntervalMs, now: this.now(), ...opts });
     if (errors.length) throw new ScheduleError(errors.join(' '), { details: errors });
     const missing = value.messages.filter((m) => typeof m !== 'string').map((m) => m.templateId)
       .filter((tid) => !this.store.templates.get(tid));
@@ -134,7 +135,7 @@ export class SchedulesService {
     const s = this.store.schedules.get(id);
     if (!s) throw notFound();
     // Re-validate: a one-time schedule in the past (or ended window) cannot resume as is.
-    const check = validateScheduleInput({ ...s, enabled: true }, { tz: this.timezone, minIntervalMs: this.minIntervalMs });
+    const check = validateScheduleInput({ ...s, enabled: true }, { tz: this.timezone, minIntervalMs: this.minIntervalMs, now: this.now() });
     if (check.errors.length) {
       throw new ScheduleError(`This schedule cannot be resumed as it is: ${check.errors.join(' ')} Edit it to choose new dates.`, { details: check.errors });
     }
@@ -195,7 +196,7 @@ export class SchedulesService {
    * the window may reach at most 400 days ahead).
    */
   upcoming({ days = 7, limit = 100, from, to } = {}) {
-    const now = new Date();
+    const now = this.now();
     let start = now;
     let until;
     if (from || to) {

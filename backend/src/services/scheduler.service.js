@@ -69,6 +69,11 @@ export class SchedulerService {
     this.jobs.delete(id);
   }
 
+  /** Re-arm every timer, e.g. after the network clock correction changed. */
+  rearmAll() {
+    for (const job of this.jobs.values()) if (job.timer) this.#arm(job);
+  }
+
   #tz(schedule) {
     return schedule.timezone || this.timezone;
   }

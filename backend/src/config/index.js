@@ -17,6 +17,9 @@ function loadDotEnv(file) {
 const bool = (v, fallback) =>
   v === undefined || v === '' ? fallback : ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase());
 
+const list = (v, fallback) =>
+  v === undefined ? fallback : String(v).split(',').map((x) => x.trim()).filter(Boolean);
+
 const resolvePath = (p) => (path.isAbsolute(p) ? p : path.join(PROJECT_ROOT, p));
 
 /**
@@ -44,6 +47,7 @@ export function buildConfig(env = process.env) {
   const groupRefreshMinutes = num('GROUP_REFRESH_INTERVAL_MINUTES', 30);
   const minIntervalMinutes = num('SCHEDULE_MIN_INTERVAL_MINUTES', 5);
   const missedGraceMinutes = num('MISSED_RUN_GRACE_MINUTES', 15);
+  const timeSyncIntervalMinutes = num('TIME_SYNC_INTERVAL_MINUTES', 30);
   if (reconnectMaxMs < reconnectBaseMs) errors.push('WA_RECONNECT_MAX_MS must be ≥ WA_RECONNECT_BASE_MS');
 
   const sendDelayMs = Number(env.SEND_DELAY_MS ?? 1500);
@@ -96,6 +100,12 @@ export function buildConfig(env = process.env) {
       healthCheckIntervalMs,
       terminalQr: bool(env.WA_TERMINAL_QR, true),
       executablePath: env.PUPPETEER_EXECUTABLE_PATH || undefined,
+    }),
+    time: Object.freeze({
+      enabled: bool(env.TIME_SYNC, true),
+      ntpServers: list(env.TIME_SERVERS, ['time.google.com', 'time.cloudflare.com', 'pool.ntp.org']),
+      httpServers: list(env.TIME_HTTP_SERVERS, ['https://www.google.com', 'https://www.cloudflare.com']),
+      intervalMs: timeSyncIntervalMinutes * 60000,
     }),
     groups: Object.freeze({ refreshIntervalMs: groupRefreshMinutes * 60 * 1000 }),
     messages: Object.freeze({ locale }),

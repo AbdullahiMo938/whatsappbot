@@ -21,12 +21,12 @@ function securityHeaders(_req, res, next) {
  * Build the Express app. Services are injected so the app is testable in isolation.
  * If `dashboardDir` contains a built dashboard (index.html), it is served at /.
  */
-export function createApp({ config, whatsapp, scheduler, store, groups, schedules, messages, logger, dashboardDir }) {
+export function createApp({ config, whatsapp, scheduler, store, groups, schedules, messages, clock, logger, dashboardDir }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);
   app.use(express.json({ limit: '100kb' }));
-  app.use('/api', apiRoutes({ config, whatsapp, scheduler, store, groups, schedules, messages }));
+  app.use('/api', apiRoutes({ config, whatsapp, scheduler, store, groups, schedules, messages, clock }));
   app.use('/api', notFound);
 
   const indexFile = dashboardDir && path.join(dashboardDir, 'index.html');

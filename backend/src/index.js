@@ -4,6 +4,7 @@ import { loadConfig, PROJECT_ROOT } from './config/index.js';
 import { createLogger } from './utils/logger.js';
 import { WhatsAppService } from './services/whatsapp.service.js';
 import { SchedulerService } from './services/scheduler.service.js';
+import { NetworkClock } from './services/clock.service.js';
 import { importLegacySchedules } from './services/legacyImport.service.js';
 import { createStore } from './db/store.js';
 import { GroupsService } from './services/groups.service.js';
@@ -33,6 +34,11 @@ async function main() {
     process.exit(1);
   }
 
+  // Time servers, not the computer clock, decide when schedules fire.
+  const clock = new NetworkClock({ ...config.time, logger: log.child('clock') });
+  await clock.start();
+  const now = () => clock.now();
+
   const whatsapp = new WhatsAppService({ config: config.whatsapp, logger: log.child('whatsapp') });
   const messages = new MessagesService({
     store,
@@ -48,6 +54,7 @@ async function main() {
     sendDelayMs: config.scheduler.sendDelayMs,
     graceMs: config.scheduler.graceMs,
     history: store.history,
+    now,
     render: (schedule, groupId, at) => messages.resolve(schedule, groupId, at),
     hooks: {
       onRun: (id, at) => store.schedules.markRun(id, at),
@@ -55,6 +62,7 @@ async function main() {
     },
   });
   scheduler.load(store.schedules.list());
+  clock.on('change', () => scheduler.rearmAll());
 
   // Delivery receipts (✓ sent, ✓✓ delivered, read) update message history.
   whatsapp.on('message_ack', ({ id, ack }) => {
@@ -81,10 +89,11 @@ async function main() {
     logger: log.child('schedules'),
     timezone: config.timezone,
     minIntervalMs: config.scheduler.minIntervalMs,
+    now,
   });
 
   const app = createApp({
-    config, whatsapp, scheduler, store, groups, schedules, messages,
+    config, whatsapp, scheduler, store, groups, schedules, messages, clock,
     logger: log.child('http'),
     dashboardDir: path.join(PROJECT_ROOT, 'frontend', 'dist'),
   });
@@ -100,6 +109,7 @@ async function main() {
     shuttingDown = true;
     log.info(`${signal} received, shutting down…`);
     scheduler.stop();
+    clock.stop();
     groups.stop();
     server.close();
     await whatsapp.stop();
