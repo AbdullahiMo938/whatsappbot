@@ -95,7 +95,7 @@ export function buildConfig(env = process.env) {
       authPath: resolvePath(env.WA_AUTH_PATH || '.wwebjs_auth'),
       webVersionUrl:
         env.WA_WEB_VERSION_URL ??
-        'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html',
+        'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1060007591-alpha.html',
       headless: bool(env.WA_HEADLESS, true),
       readyTimeoutMs,
       reconnectBaseMs,
