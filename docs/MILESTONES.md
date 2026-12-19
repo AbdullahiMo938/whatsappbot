@@ -10,8 +10,8 @@ Each milestone must be implemented, tested and documented before the next one st
 | 4 | Group Management | ✅ Done (pending check on a real device) |
 | 5 | Scheduling Engine | ✅ Done (pending check on a real device) |
 | 6 | Message Management | ✅ Done (pending check on a real device) |
-| 7 | Dashboard Interface | ⏳ Next |
-| 8 | Scheduling Interface | — |
+| 7 | Dashboard Interface | ✅ Done (pending check on a real device) |
+| 8 | Scheduling Interface | ⏳ Next |
 | 9 | Calendar & Message History | — |
 | 10 | Reliability & Error Handling | — |
 | 11 | Notifications & Monitoring | — |
@@ -298,3 +298,58 @@ Each milestone must be implemented, tested and documented before the next one st
   1. Create a template with `{group_name}` and `{weekday}`, and link it in a one-time schedule targeting two groups.
   2. Confirm each group receives its own name.
   3. Edit the template, use "send now" (`POST /api/schedules/:id/run`), and confirm the new text arrives.
+
+---
+
+## Milestone 7: Dashboard Interface ✅
+
+**What changed**
+
+- **New `frontend/` app** (npm workspace): React 19 + TypeScript, Vite, Tailwind CSS v4, React Router and lucide icons. `npm run build` type-checks and builds it into `frontend/dist`. `npm run dev:dashboard` gives hot reload, with `/api` forwarded to the bot.
+- **Served by the bot:** `app.js` serves `frontend/dist` at `/`, and unknown non-API paths fall back to `index.html` for client-side routes. `/api/*` keeps returning JSON, including JSON 404s. If no build exists, `/` explains how to build it.
+- **Security headers** on every response:
+  - a strict Content-Security-Policy (no inline scripts, no external hosts, `frame-ancestors 'none'`)
+  - `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Opener-Policy`
+  - The theme is set before first paint by a small external script, so the CSP doesn't need `unsafe-inline` for scripts.
+- **Sign-in:** if `API_TOKEN` is set, the dashboard asks for it and checks it against the API. It can remember the token on the device or keep it only for the browser session. A `401` sends the user back to sign-in, and there's a sign-out button.
+- **Navigation** follows the agreed tree: Dashboard, Messages, Scheduling, Groups, Notifications and Settings. It's a fixed sidebar on desktop and a top bar with a slide-out menu on mobile, and the sidebar shows a live connection indicator. Pages planned for Milestones 8–12 show "Coming in Milestone N".
+- **Dashboard page:**
+  - Stat tiles: sent, failed and skipped today (with all-time totals), plus active schedules and groups.
+  - **WhatsApp connection card:** status badge, friendly error, reconnect countdown and a Restart button. While a scan is needed it shows the QR code, refreshed every 5 s, with Linked Devices instructions.
+  - **7-day chart:** stacked sent/failed/skipped bars with a legend, hover/focus tooltips and a table view.
+  - The next 8 upcoming messages, and the 5 most recent failed or skipped sends with their reasons.
+  - Data refreshes every 10–30 s while the tab is visible.
+- **Settings → WhatsApp Connection:** state, last health check, last disconnect, recent connection events, and log out with a confirmation step.
+- **Settings → Appearance:** light, dark or system, remembered per browser. It's also in the sidebar.
+- **New API endpoints:**
+  - `GET /api/history` (filters plus group and schedule names)
+  - `GET /api/history/daily` (per-day counts in the bot's timezone)
+- **Friendly errors:** the API client turns network failures and server errors into plain sentences, so pages never show raw errors.
+
+**Preserved behaviour**
+
+- The bot, the API and the scheduled messages work exactly as before. The dashboard is optional: without a build, the bot runs normally.
+- It still binds to `127.0.0.1` by default, and a non-local `HOST` still requires `API_TOKEN`.
+
+**Verification**
+
+- `npm test` (119 tests). New `dashboard.test.js` covers:
+  - static serving and asset types
+  - the SPA fallback, while `/api/*` still returns JSON 404
+  - security headers
+  - the no-build message
+  - `/api/history` auth, filtering, names and validation
+  - `/api/history/daily` bucketing, ordering and clamping
+- `npm run build`: TypeScript strict check and production build pass.
+- Browser check (headless Chromium) against a live bot with demo data:
+  - Sign-in: a wrong token shows an error, the right token signs in.
+  - The dashboard renders all cards, and the chart tooltip and table toggle work.
+  - Dark mode persists across reloads.
+  - The mobile layout (iPhone 13 size) has no horizontal scrolling, and the menu drawer opens and closes.
+  - The WhatsApp settings page and placeholder pages render.
+  - The browser console shows no CSP violations.
+- **Still to check by hand:**
+  1. `npm install`, `npm run build`, `npm start`, then open http://127.0.0.1:3000.
+  2. Sign in with your `API_TOKEN`.
+  3. Check the connection card shows "Connected" with your number.
+  4. Log out from Settings → WhatsApp Connection, scan the QR code shown on the dashboard, and confirm it reconnects.

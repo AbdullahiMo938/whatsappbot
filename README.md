@@ -1,6 +1,6 @@
 # WhatsApp Automated Messages Bot
 
-A Node.js bot that sends scheduled messages to WhatsApp group chats through WhatsApp Web automation. A web dashboard is planned (see [docs/MILESTONES.md](docs/MILESTONES.md)).
+A Node.js bot that sends scheduled messages to WhatsApp group chats through WhatsApp Web automation, with a web dashboard. Progress is tracked in [docs/MILESTONES.md](docs/MILESTONES.md).
 
 > ⚠️ This bot uses [whatsapp-web.js](https://github.com/pedroslopez/whatsapp-web.js), which is **unofficial** WhatsApp Web automation. Only message groups whose members have agreed to receive messages, and keep the volume low. The bot leaves a pause between messages (`SEND_DELAY_MS`) to reduce the risk of your number being restricted.
 
@@ -15,7 +15,8 @@ A Node.js bot that sends scheduled messages to WhatsApp group chats through What
 - Saved message templates (shared by several schedules), placeholders like `{date}` and `{group_name}`, emoji shortcodes like `:soccer:`, and message previews
 - Missed runs are caught up after a restart (within a grace window), and the same run is never sent twice
 - Group management: automatic group list, search, favourites and multi-select lookups (and every group's name and ID is still printed on startup)
-- Local HTTP API (`/api/health`, `/api/status`), bound to `127.0.0.1` by default
+- Web dashboard: connection status and QR code, today's counts, a 7-day chart, upcoming messages and recent problems, with light/dark mode and a mobile layout
+- Local HTTP API (`/api/health`, `/api/status`, …), bound to `127.0.0.1` by default
 - SQLite database: schedules, groups, templates, settings and message history survive restarts
 - Every send (sent, failed or skipped) is recorded in message history
 - Configuration through `.env`: no JavaScript editing required
@@ -33,6 +34,7 @@ git clone https://github.com/AbdullahiMo938/whatsappbot.git
 cd whatsappbot
 npm install
 cp .env.example .env   # optional: every setting has a default
+npm run build          # builds the dashboard into frontend/dist
 ```
 
 ## Run
@@ -50,6 +52,26 @@ npm start
 The session is stored in `.wwebjs_auth/`, so later restarts skip the QR step.
 
 On a headless server, you can fetch the QR code as an image from `GET /api/whatsapp/qr` instead of reading it from the terminal (see [API](#api)).
+
+## Dashboard
+
+After `npm run build` and `npm start`, open **http://127.0.0.1:3000** (or your `HOST`/`PORT`).
+
+- **Sign in:** if `API_TOKEN` is set in `.env`, the dashboard asks for it. "Remember on this device" keeps it in the browser; untick it on a shared computer. Without `API_TOKEN` (local use only) there is no sign-in.
+- **Dashboard:** WhatsApp connection (with the QR code to scan when needed and a Restart button), messages sent, failed and skipped today, active schedules and groups, a 7-day chart (switchable to a table), the next upcoming messages and recent problems.
+- **Settings → WhatsApp Connection:** status, last health check and disconnect, recent connection events, and "Log out of WhatsApp" (asks to confirm).
+- **Settings → Appearance:** light, dark or follow the system.
+- The other menu items are placeholders for Milestones 8–12.
+
+The dashboard is served by the bot itself from `frontend/dist`; no separate web server is needed. It sends strict security headers (Content-Security-Policy, no framing) and talks only to its own API.
+
+**Developing the dashboard:** run the bot (`npm start`), then in another terminal:
+
+```bash
+npm run dev:dashboard
+```
+
+This starts Vite on http://127.0.0.1:5173 with hot reload, forwarding `/api` to the bot on port 3000 (set `BOT_URL` to use another address).
 
 ## Connection management
 
@@ -242,6 +264,9 @@ See [`.env.example`](.env.example) for every option. The main ones are:
 | `GET /api/messages/placeholders` | token, if set | Placeholders with descriptions and live examples |
 | `GET /api/messages/emoji` | token, if set | Emoji shortcodes |
 
+| `GET /api/history` | token, if set | `?status=sent\|failed\|skipped`, `&scheduleId=`, `&groupId=`, `&limit=` (max 500) / `&offset=`. Newest first, with `groupName` and `scheduleName` |
+| `GET /api/history/daily` | token, if set | `?days=7` (1–90). Sent/failed/skipped counts per day in the bot's timezone, oldest first |
+
 Invalid input returns `400 { error, details: [...] }`, listing every problem in plain English.
 
 Example: create a weekly schedule:
@@ -281,7 +306,7 @@ whatsappbot/
 ├── backend/
 │   ├── src/
 │   │   ├── index.js              # entry point: wires everything together
-│   │   ├── app.js                # Express app
+│   │   ├── app.js                # Express app: API, dashboard files, security headers
 │   │   ├── config/index.js       # env loading + validation
 │   │   ├── db/
 │   │   │   ├── index.js          # connection + migration runner
@@ -302,12 +327,16 @@ whatsappbot/
 │   │   │   ├── messages.service.js       # templates, previews, send-time rendering
 │   │   │   ├── groups.service.js         # group sync, search, favourites
 │   │   │   └── legacyImport.service.js   # schedules.json → database
-│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules, templates, messages
+│   │   ├── routes/               # /api/health, status, whatsapp, groups, schedules, templates, messages, history
 │   │   ├── middleware/           # auth, friendly error handling
 │   │   └── utils/logger.js
 │   ├── scripts/import-schedules.js   # npm run schedules:import
 │   └── test/                     # node:test unit, database + API tests
-├── frontend/                     # React dashboard (Milestone 7)
+├── frontend/                     # React + TypeScript + Tailwind dashboard (npm workspace)
+│   ├── src/pages/                # Dashboard, WhatsApp settings, Appearance, …
+│   ├── src/components/           # layout/navigation, connection panel, chart, UI kit
+│   ├── src/lib/, src/hooks/      # API client, formatting, polling, theme
+│   └── dist/                     # build output served by the bot (git-ignored)
 ├── config/schedules.json         # schedule import file (first start / schedules:import)
 ├── data/bot.db                   # SQLite database (created on first run, git-ignored)
 ├── docs/MILESTONES.md            # roadmap and progress
@@ -315,12 +344,18 @@ whatsappbot/
 └── .env.example
 ```
 
-The WhatsApp, scheduling and HTTP layers are kept separate, and services are passed in from `index.js`. As a result, the database (Milestone 2) and dashboard (Milestone 7) can be added without touching the WhatsApp code.
+The WhatsApp, scheduling and HTTP layers are kept separate, and services are passed in from `index.js`. The dashboard only uses the HTTP API, so it never touches WhatsApp, scheduling or database code directly.
 
 ## Testing
 
 ```bash
 npm test
+```
+
+To type-check and build the dashboard:
+
+```bash
+npm run build
 ```
 
 The tests use a fake WhatsApp client and in-memory databases, so they need neither a phone nor a network connection.

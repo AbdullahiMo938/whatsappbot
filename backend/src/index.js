@@ -1,5 +1,6 @@
 // Application entry point: wires config, services and the HTTP server together.
-import { loadConfig } from './config/index.js';
+import path from 'node:path';
+import { loadConfig, PROJECT_ROOT } from './config/index.js';
 import { createLogger } from './utils/logger.js';
 import { WhatsAppService } from './services/whatsapp.service.js';
 import { SchedulerService } from './services/scheduler.service.js';
@@ -73,10 +74,14 @@ async function main() {
     minIntervalMs: config.scheduler.minIntervalMs,
   });
 
-  const app = createApp({ config, whatsapp, scheduler, store, groups, schedules, messages, logger: log.child('http') });
+  const app = createApp({
+    config, whatsapp, scheduler, store, groups, schedules, messages,
+    logger: log.child('http'),
+    dashboardDir: path.join(PROJECT_ROOT, 'frontend', 'dist'),
+  });
   const server = app.listen(config.server.port, config.server.host, () => {
     const { port } = server.address();
-    log.info(`🌐 API listening on http://${config.server.host}:${port}/api`);
+    log.info(`🌐 Dashboard: http://${config.server.host === '0.0.0.0' ? '127.0.0.1' : config.server.host}:${port}  (API at /api)`);
   });
   server.on('error', (err) => log.error('HTTP server error:', err.message));
 

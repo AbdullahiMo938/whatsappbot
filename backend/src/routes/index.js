@@ -6,6 +6,7 @@ import { whatsappRoutes } from './whatsapp.routes.js';
 import { groupsRoutes } from './groups.routes.js';
 import { schedulesRoutes } from './schedules.routes.js';
 import { templatesRoutes, messagesRoutes } from './templates.routes.js';
+import { historyRoutes } from './history.routes.js';
 
 export function apiRoutes(deps) {
   const router = Router();
@@ -15,6 +16,7 @@ export function apiRoutes(deps) {
   router.use('/whatsapp', whatsappRoutes(deps));
   if (deps.groups) router.use('/groups', groupsRoutes(deps));
   if (deps.schedules) router.use('/schedules', schedulesRoutes(deps));
+  if (deps.store) router.use('/history', historyRoutes(deps));
   if (deps.messages) {
     router.use('/templates', templatesRoutes(deps));
     router.use('/messages', messagesRoutes(deps));

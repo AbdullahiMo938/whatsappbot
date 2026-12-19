@@ -5,6 +5,7 @@ export class HistoryRepository {
                           VALUES (@scheduleId, @groupId, @body, @status, @error)`),
       counts: db.prepare(`SELECT status, COUNT(*) AS n FROM message_history
                           WHERE created_at >= ? GROUP BY status`),
+      since: db.prepare('SELECT created_at, status FROM message_history WHERE created_at >= ? ORDER BY id'),
     };
     this.db = db;
   }
@@ -28,6 +29,11 @@ export class HistoryRepository {
       id: r.id, scheduleId: r.schedule_id, groupId: r.group_id, body: r.body,
       status: r.status, error: r.error, createdAt: r.created_at,
     }));
+  }
+
+  /** [{ createdAt, status }] since an ISO timestamp, for charts. */
+  statusesSince(since) {
+    return this.q.since.all(since).map((r) => ({ createdAt: r.created_at, status: r.status }));
   }
 
   /** { sent, failed, skipped } since an ISO timestamp (default: all time). */
