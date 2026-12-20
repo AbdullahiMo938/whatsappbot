@@ -1,0 +1,22 @@
+{
+  "schedules": [
+    {
+      "id": "daily-1035-test",
+      "name": "Daily 10:09 test messages",
+      "cron": "9 10 * * *",
+      "timezone": "Europe/London",
+      "groupIds": ["120363408469506959@g.us"],
+      "messages": ["📢 test 1", "✅ test 2"],
+      "enabled": true
+    },
+    {
+      "id": "daily-1900-names",
+      "name": "Weekly Tuesday 7 PM names",
+      "cron": "0 19 * * 2",
+      "timezone": "Europe/London",
+      "groupIds": ["120363408469506959@g.us"],
+      "messages": ["Abdullahi", "Yasin", "Ayoub", "yahya", "Ahmed"],
+      "enabled": true
+    }
+  ]
+}

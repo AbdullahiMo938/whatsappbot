@@ -1,0 +1,31 @@
+# Run with:  docker compose up -d --build
+# First start: scan the QR with  docker compose logs -f  (see docs/DEPLOY.md).
+services:
+  whatsapp-bot:
+    build: .
+    image: whatsapp-bot
+    container_name: whatsapp-bot
+    restart: unless-stopped # starts again after crashes and server reboots
+    init: true # reaps Chromium child processes
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # The API listens on all interfaces inside the container, which the bot
+      # only allows with a token. Set API_TOKEN in .env (setup script does this).
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
+    ports:
+      # Only reachable from the server itself (use an SSH tunnel from your PC).
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - bot-data:/data # WhatsApp login + database
+      - ./config:/app/config:ro # edit schedules on the server without rebuilding
+    shm_size: 512m # Chromium needs more shared memory than Docker's 64 MB default
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  bot-data:

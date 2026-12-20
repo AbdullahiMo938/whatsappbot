@@ -1,0 +1,71 @@
+// Ordered, append-only schema migrations. Never edit a shipped migration:
+// add a new one with the next version number instead.
+export const migrations = [
+  {
+    version: 1,
+    name: 'initial schema',
+    up: `
+      CREATE TABLE groups (
+        id            TEXT PRIMARY KEY,            -- WhatsApp id, e.g. 1203…@g.us
+        name          TEXT NOT NULL DEFAULT '',
+        is_favourite  INTEGER NOT NULL DEFAULT 0,
+        last_seen_at  TEXT,                        -- last time WhatsApp reported it
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      CREATE TABLE templates (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        body        TEXT NOT NULL,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      CREATE TABLE schedules (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL DEFAULT '',
+        cron        TEXT NOT NULL,
+        timezone    TEXT,                          -- NULL = use the global setting
+        enabled     INTEGER NOT NULL DEFAULT 1,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      -- Group ids are stored as text (not a foreign key to groups) so a schedule
+      -- can target a group before the group list has been synced.
+      CREATE TABLE schedule_groups (
+        schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+        group_id    TEXT NOT NULL,
+        position    INTEGER NOT NULL,
+        PRIMARY KEY (schedule_id, group_id)
+      );
+
+      CREATE TABLE schedule_messages (
+        schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+        position    INTEGER NOT NULL,
+        body        TEXT NOT NULL,
+        PRIMARY KEY (schedule_id, position)
+      );
+
+      CREATE TABLE settings (
+        key         TEXT PRIMARY KEY,
+        value       TEXT NOT NULL,                 -- JSON encoded
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      CREATE TABLE message_history (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        schedule_id  TEXT REFERENCES schedules(id) ON DELETE SET NULL,
+        group_id     TEXT,
+        body         TEXT,
+        status       TEXT NOT NULL CHECK (status IN ('sent','failed','skipped')),
+        error        TEXT,
+        created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+      CREATE INDEX idx_history_created ON message_history(created_at DESC);
+      CREATE INDEX idx_history_schedule ON message_history(schedule_id, created_at DESC);
+      CREATE INDEX idx_history_status ON message_history(status, created_at DESC);
+    `,
+  },
+];
